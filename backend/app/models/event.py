@@ -2,7 +2,7 @@ from datetime import datetime
 from sqlalchemy import String, Text, DateTime, ForeignKey, Integer, func
 from sqlalchemy.orm import Mapped, mapped_column
 from app.models.base import Base
-
+from sqlalchemy import JSON, text
 
 class Event(Base):
     __tablename__ = "events"
@@ -15,8 +15,15 @@ class Event(Base):
 
     location: Mapped[str] = mapped_column(String(255), nullable=False)
 
+  
     category: Mapped[str] = mapped_column(String(100), nullable=False)
 
+    tags: Mapped[list[str]] = mapped_column(
+        JSON,
+        default=list,
+        server_default=text("'[]'"),
+        nullable=False
+    )
     start_time: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         nullable=False

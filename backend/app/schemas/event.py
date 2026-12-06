@@ -10,6 +10,7 @@ class EventBase(BaseModel):
     start_time: AwareDatetime
     end_time: AwareDatetime
     capacity: int = Field(gt=0)
+    tags: list[str] = Field(default_factory=list)
 
     @model_validator(mode="after")
     def validate_event_time(self):
