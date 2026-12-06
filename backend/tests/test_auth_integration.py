@@ -204,3 +204,15 @@ async def test_get_current_user_invalid_token(client):
     )
 
     assert response.status_code == 401
+
+
+async def test_register_invalid_email_domain(client):
+    data = create_user_data()
+    data["email"] = "student@gmail.com"
+
+    response = await client.post(
+        "/auth/register",
+        json=data
+    )
+
+    assert response.status_code == 422

@@ -76,3 +76,33 @@ def test_expired_token(monkeypatch):
 
     with pytest.raises(ExpiredSignatureError):
         decode_access_token(token)
+
+
+@pytest.mark.parametrize("email", [
+    "student@gmail.com",
+    "student@itu.edu.tr",
+    "student@yeditepe.edu.tr.com",
+    "student@fakeyeditepe.edu.tr"
+])
+def test_invalid_email_domain(email):
+    with pytest.raises(
+        ValidationError,
+        match="Only Yeditepe University"
+    ):
+        RegisterRequest(
+            first_name="Test",
+            last_name="User",
+            email=email,
+            password="test12345"
+        )
+
+
+def test_uppercase_email_domain():
+    user = RegisterRequest(
+        first_name="Test",
+        last_name="User",
+        email="student@YEDITEPE.EDU.TR",
+        password="test12345"
+    )
+
+    assert user.email.lower().endswith("@yeditepe.edu.tr")

@@ -1,13 +1,20 @@
 from datetime import datetime
 
 from pydantic import BaseModel, EmailStr, Field, ConfigDict
-
+from pydantic import BaseModel, EmailStr, Field, ConfigDict, field_validator
 
 class RegisterRequest(BaseModel): #Kayıt olurken ne lazım
     first_name: str = Field(min_length=1, max_length=100)
     last_name: str = Field(min_length=1, max_length=100)
     email: EmailStr
     password: str = Field(min_length=8, max_length=128)
+
+    @field_validator("email")
+    @classmethod
+    def validate_email_domain(cls, email: str) -> str:
+        if not email.endswith("@yeditepe.edu.tr"):
+            raise ValueError("Only Yeditepe University email addresses are allowed.")
+        return email
 
 
 class LoginRequest(BaseModel):
