@@ -261,4 +261,80 @@ git commit -m "Describe your changes"
 git push
 ```
 
+## Authentication Setup
+
+Authentication uses JWT access tokens and Argon2 password hashing.
+
+After pulling the latest changes, install the updated dependencies from the backend directory:
+
+```bash
+python -m pip install -r requirements-dev.txt
+```
+
+Generate a local JWT secret key:
+
+```bash
+python -c "import secrets; print(secrets.token_hex(32))"
+```
+
+Add the following variables to the root `.env` file:
+
+```dotenv
+JWT_SECRET_KEY=your_generated_secret
+JWT_ALGORITHM=HS256
+ACCESS_TOKEN_EXPIRE_MINUTES=60
+```
+
+Never commit your `.env` file or share your secret key.
+
+### Authentication Endpoints
+
+| Method | Endpoint | Description |
+|---|---|---|
+| POST | `/auth/register` | Register a new user |
+| POST | `/auth/login` | Authenticate and receive an access token |
+| GET | `/auth/me` | Retrieve the authenticated user's information |
+
+Protected endpoints require the following HTTP header:
+
+```http
+Authorization: Bearer YOUR_ACCESS_TOKEN
+```
+
+### Using Authentication in Other Modules
+
+To access the authenticated user in a protected endpoint:
+
+```python
+from fastapi import Depends
+from app.dependencies import get_current_user
+from app.models.user import User
+```
+
+Use the following dependency in your endpoint:
+
+```python
+current_user: User = Depends(get_current_user)
+```
+
+### Running Tests
+
+Ensure the local Docker containers are running and database migrations are up to date.
+
+From the backend directory:
+
+```bash
+alembic upgrade head
+python -m pytest -v
+```
+
+Authentication integration tests use database transactions and roll back test records after execution. Run these tests only against the local development database.
+
+### University Email Restriction
+
+Registration is restricted to email addresses with the `@yeditepe.edu.tr` domain.
+
+Email ownership verification is not implemented yet.
+Domain validation does not verify that the user owns the provided email address.
+
 
