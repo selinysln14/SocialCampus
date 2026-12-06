@@ -337,4 +337,47 @@ Registration is restricted to email addresses with the `@yeditepe.edu.tr` domain
 Email ownership verification is not implemented yet.
 Domain validation does not verify that the user owns the provided email address.
 
+## User Profile
 
+Users can manage their personal profiles and control their profile visibility.
+
+### Profile Features
+
+- Personal information management
+- Department and year of study
+- Birth date
+- Biography
+- Interests
+- Profile photo URL
+- Public and private profile visibility
+- Partial profile updates
+
+### Profile Endpoints
+
+| Method | Endpoint | Description |
+|---|---|---|
+| GET | `/users/me/profile` | Retrieve the authenticated user's profile |
+| PATCH | `/users/me/profile` | Update the authenticated user's profile |
+| GET | `/users/{user_id}/profile` | Retrieve another user's visible profile |
+
+All profile endpoints require JWT authentication.
+
+### Privacy Rules
+
+- Profiles are private by default.
+- Public profiles are accessible to authenticated users.
+- Private profiles cannot be viewed by other users.
+- Email addresses and birth dates are excluded from public profile responses.
+- Password hashes are never exposed.
+
+### Database Migration
+
+After pulling the latest changes, run the following command from the backend directory:
+
+```bash
+alembic upgrade head
+```
+
+### Current Limitations
+
+Profile photos are stored as URLs. Direct image uploads are not implemented yet.
