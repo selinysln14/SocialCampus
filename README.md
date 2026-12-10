@@ -1,4 +1,4 @@
-# SocialCampus
+﻿# SocialCampus
 SocialCampus is a university-focused social networking platform designed to help students discover campus events, connect with other students, communicate and participate in university clubs.
 
 ## Technology Stack
@@ -381,3 +381,120 @@ alembic upgrade head
 ### Current Limitations
 
 Profile photos are stored as URLs. Direct image uploads are not implemented yet.
+
+
+## Messaging & Safety
+
+Direct messaging, event group chat, WebSocket delivery and the ghost-block system.
+
+### Database Migration
+
+After pulling the latest changes, run from the backend directory:
+
+```bash
+alembic upgrade head
+```
+
+This adds `direct_messages`, `event_messages`, `user_blocks` and `event_participants`.
+
+> **Note:** `event_participants` (status: `pending`, `approved`, `rejected`) is the minimal table the chat
+> permission rules read. Only `approved` rows grant chat access. The endpoints that create/approve
+> participation requests are not part of this module; if the participation feature already has its own
+> table, point `app/services/messaging.py` (`is_event_member`, `_member_event_ids`) at it.
+
+### Who can chat
+
+| Chat | Allowed users |
+|---|---|
+| Event group chat | The event organizer and participants whose participation is `approved` |
+| Direct message | Two users who are both members (organizer or `approved`) of at least one common event |
+
+Pending/rejected participants and strangers receive `403`.
+
+### Messaging Endpoints
+
+All endpoints require `Authorization: Bearer <token>`.
+
+| Method | Endpoint | Description |
+|---|---|---|
+| POST | `/messages/direct/{user_id}` | Send a direct message. Body: `{"content": "..."}` |
+| GET | `/messages/direct/{user_id}` | Direct message history with a user |
+| POST | `/messages/events/{event_id}` | Send a message to the event group chat |
+| GET | `/messages/events/{event_id}` | Event chat history |
+
+- `content` is trimmed, must not be blank and has a maximum of 2000 characters.
+- History is returned oldest first. Query parameters: `limit` (1-100, default 50) and `before_id` (return messages older than this id, used for paging back).
+- Messages sent over REST are also pushed to connected WebSocket clients.
+
+### WebSocket Endpoints
+
+Browsers cannot send an `Authorization` header on WebSockets, so the access token is passed as a query parameter.
+
+| Endpoint | Description |
+|---|---|
+| `ws://localhost:8000/ws/events/{event_id}?token=<access_token>` | Live event group chat |
+| `ws://localhost:8000/ws/direct/{user_id}?token=<access_token>` | Live one-to-one chat |
+
+The connection is closed with code `1008` when the token is missing/invalid, the user may not chat in that room, or the target does not exist.
+
+Client to server:
+
+```json
+{"content": "hello"}
+```
+
+Server to client:
+
+```json
+{"type": "event_message", "message": {"id": 1, "event_id": 3, "sender_id": 7, "content": "hello", "created_at": "..."}}
+{"type": "direct_message", "message": {"id": 1, "sender_id": 7, "recipient_id": 9, "content": "hello", "created_at": "..."}}
+{"type": "error", "detail": "Invalid message payload."}
+```
+
+An `error` frame does not close the connection. Tokens in URLs can appear in server logs, so use `wss://` and short-lived tokens in production.
+
+### Ghost-Block
+
+Blocking is silent: the blocked user is never notified and nothing in the API reveals the block.
+
+| Method | Endpoint | Description |
+|---|---|---|
+| GET | `/blocks` | List users you blocked |
+| POST | `/blocks/{user_id}` | Block a user (idempotent) |
+| DELETE | `/blocks/{user_id}` | Unblock a user (idempotent) |
+
+Effects, in both directions between blocker and blocked user:
+
+- **Events:** each hides the other's events from `GET /events` (when authenticated), `GET /events/{id}` (returns `404`), `/feed` and `/search`. Anonymous `GET /events` is unchanged.
+- **Profiles:** `GET /users/{id}/profile` returns `404`.
+- **Direct messages:** a blocked user can still send; they get a normal `201` and see the message in their own history, but the blocker never receives it (also not after unblocking). The blocker cannot send to, or read the conversation with, a user they blocked (`403`).
+- **Event chat:** messages from the other party are hidden from history and are not pushed over WebSocket.
+
+### Feed and Search
+
+| Method | Endpoint | Description |
+|---|---|---|
+| GET | `/feed` | Upcoming events, soonest first. Parameters: `limit`, `offset` |
+| GET | `/search` | Search by title, description or tag. Parameters: `q` (required), `category`, `limit`, `offset` |
+
+Both require authentication and apply `visible_events_for`.
+
+### `visible_events_for(user)`
+
+```python
+from app.services.visibility import visible_events_for
+
+stmt = visible_events_for(current_user)          # SQLAlchemy Select of Event
+stmt = stmt.where(Event.category == "Sports")    # refine, order, paginate
+result = await db.execute(stmt)
+```
+
+Returns a `Select` (not a list), so any feed or search code can keep composing filters on top of it.
+
+### Running the Messaging Tests
+
+```bash
+python -m pytest tests/test_messaging_unit.py tests/test_messaging_integration.py tests/test_blocking_integration.py tests/test_messaging_ws.py -v
+```
+
+The REST tests roll back their data. `tests/test_messaging_ws.py` must commit real rows (the WebSocket test client runs in its own event loop), so it deletes the users and events it creates when it finishes. Run the tests only against the local development database.
