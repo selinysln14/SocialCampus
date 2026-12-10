@@ -2,6 +2,11 @@ from fastapi import FastAPI
 from app.routers.auth import router as auth_router
 from app.routers.profile import router as profile_router
 from app.routers.events import router as events_router
+from app.routers.blocks import router as blocks_router
+from app.routers.messages import router as messages_router
+from app.routers.chat_ws import router as chat_ws_router
+from app.routers.discovery import router as discovery_router
+
 app = FastAPI(
     title="SocialCampus API",
     description="A university student social networking platform.",
@@ -10,6 +15,12 @@ app = FastAPI(
 app.include_router(auth_router)
 app.include_router(profile_router)
 app.include_router(events_router)
+app.include_router(blocks_router)
+app.include_router(messages_router)
+app.include_router(chat_ws_router)
+app.include_router(discovery_router)
+
+
 @app.get("/")
 async def root():
     return {
