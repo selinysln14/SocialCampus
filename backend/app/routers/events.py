@@ -1,17 +1,28 @@
-from fastapi import APIRouter, Depends, HTTPException
+from typing import Literal
+
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import get_db
 from app.models.event import Event
-from app.schemas.event import EventResponse
+from app.schemas.event import (
+    EventCreate,
+    EventParticipantResponse,
+    EventResponse,
+    EventUpdate,
+)
 from app.models.user import User
-from app.schemas.event import EventCreate
-from app.schemas.event import EventUpdate
 from app.dependencies import get_current_user, get_optional_user
 from app.services.blocking import block_state
+from app.services.participation import (
+    create_event_for_actor,
+    join_event,
+    leave_event,
+    list_event_participants,
+    review_participation_request,
+)
 from app.services.visibility import visible_events_for
-
 router = APIRouter(
     prefix="/events",
     tags=["Events"]
@@ -32,7 +43,6 @@ async def get_events(
 
     result = await db.execute(stmt)
     return result.scalars().all()
-
 
 @router.get("/{event_id}", response_model=EventResponse)
 async def get_event(
@@ -58,24 +68,13 @@ async def get_event(
 
     return event
 
-
 @router.post("", response_model=EventResponse, status_code=201)
 async def create_event(
     event_data: EventCreate,
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db)
 ):
-    event = Event(
-        **event_data.model_dump(),
-        organizer_id=current_user.id
-    )
-
-    db.add(event)
-    await db.commit()
-    await db.refresh(event)
-
-    return event
-
+    return await create_event_for_actor(db, current_user, event_data)
 
 @router.put("/{event_id}", response_model=EventResponse)
 async def update_event(
@@ -106,7 +105,6 @@ async def update_event(
 
     return event
 
-
 @router.delete("/{event_id}", status_code=204)
 async def delete_event(
     event_id: int,
@@ -129,3 +127,76 @@ async def delete_event(
 
     await db.delete(event)
     await db.commit()
+
+
+@router.post(
+    "/{event_id}/join",
+    response_model=EventParticipantResponse,
+    status_code=201,
+)
+async def join_an_event(
+    event_id: int,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Join an event ('approved' immediately in open mode, 'pending' in request mode)."""
+    return await join_event(db, current_user, event_id)
+
+
+@router.delete("/{event_id}/leave", status_code=204)
+async def leave_an_event(
+    event_id: int,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Leave an event or cancel a pending participation request."""
+    await leave_event(db, current_user, event_id)
+    return Response(status_code=204)
+
+
+@router.get(
+    "/{event_id}/participants",
+    response_model=list[EventParticipantResponse],
+)
+async def get_event_participants(
+    event_id: int,
+    status: Literal["pending", "approved", "rejected"] | None = Query(None),
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """List participants (organizer can filter pending/rejected; others see approved)."""
+    return await list_event_participants(
+        db, current_user, event_id, status_filter=status
+    )
+
+
+@router.post(
+    "/{event_id}/participants/{user_id}/approve",
+    response_model=EventParticipantResponse,
+)
+async def approve_event_participant(
+    event_id: int,
+    user_id: int,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Approve a pending join request (event organizer only)."""
+    return await review_participation_request(
+        db, current_user, event_id, user_id, approve=True
+    )
+
+
+@router.post(
+    "/{event_id}/participants/{user_id}/reject",
+    response_model=EventParticipantResponse,
+)
+async def reject_event_participant(
+    event_id: int,
+    user_id: int,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Reject a join request (event organizer only)."""
+    return await review_participation_request(
+        db, current_user, event_id, user_id, approve=False
+    )

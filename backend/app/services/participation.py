@@ -1,0 +1,300 @@
+from fastapi import HTTPException, status
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.models.club import Club, ClubStatus
+from app.models.event import Event, EventJoinMode
+from app.models.participation import EventParticipant, ParticipationStatus
+from app.models.user import User
+from app.schemas.event import ClubEventCreate, EventCreate
+from app.services.blocking import block_state, hidden_user_ids
+from app.services.clubs import get_visible_club_or_404
+from app.services.notifications import (
+    dispatch_new_event_notifications,
+    dispatch_participation_notification,
+)
+from app.services.visibility import visible_events_for
+
+
+async def create_event_for_actor(
+    db: AsyncSession,
+    current_user: User,
+    event_data: EventCreate | ClubEventCreate,
+    *,
+    club_id_override: int | None = None,
+) -> Event:
+    payload = event_data.model_dump()
+    club_id = (
+        club_id_override
+        if club_id_override is not None
+        else payload.pop("club_id", None)
+    )
+    payload.pop("club_id", None)
+
+    if club_id is not None:
+        club = await db.get(Club, club_id)
+        if club is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Club not found.",
+            )
+        if club.owner_id != current_user.id:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Only the club owner can create events for this club.",
+            )
+        if club.status != ClubStatus.APPROVED:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Club must be approved by an admin before creating events.",
+            )
+
+    event = Event(
+        **payload,
+        organizer_id=current_user.id,
+        club_id=club_id,
+    )
+    db.add(event)
+    await db.commit()
+    await db.refresh(event)
+
+    await dispatch_new_event_notifications(db, event.id)
+    return event
+
+
+async def list_club_events(
+    db: AsyncSession, club_id: int, current_user: User | None = None
+) -> list[Event]:
+    await get_visible_club_or_404(db, club_id, current_user)
+
+    if current_user is None:
+        stmt = select(Event).where(Event.club_id == club_id)
+    else:
+        stmt = visible_events_for(current_user).where(Event.club_id == club_id)
+
+    stmt = stmt.order_by(Event.start_time, Event.id)
+    result = await db.execute(stmt)
+    return list(result.scalars().all())
+
+
+async def _count_approved_participants(db: AsyncSession, event_id: int) -> int:
+    result = await db.execute(
+        select(func.count(EventParticipant.id)).where(
+            EventParticipant.event_id == event_id,
+            EventParticipant.status == ParticipationStatus.APPROVED,
+        )
+    )
+    return int(result.scalar_one())
+
+
+async def join_event(
+    db: AsyncSession, current_user: User, event_id: int
+) -> EventParticipant:
+    event = await db.get(Event, event_id)
+    if event is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Event not found",
+        )
+
+    if event.organizer_id != current_user.id and any(
+        await block_state(db, current_user.id, event.organizer_id)
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Event not found",
+        )
+
+    if event.organizer_id == current_user.id:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Event organizer is already part of this event.",
+        )
+
+    existing_res = await db.execute(
+        select(EventParticipant).where(
+            EventParticipant.event_id == event.id,
+            EventParticipant.user_id == current_user.id,
+        )
+    )
+    existing = existing_res.scalar_one_or_none()
+    if existing is not None:
+        if existing.status == ParticipationStatus.APPROVED:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="You have already joined this event.",
+            )
+        if existing.status == ParticipationStatus.PENDING:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Your participation request is already pending.",
+            )
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Your participation request for this event was rejected.",
+        )
+
+    approved_count = await _count_approved_participants(db, event.id)
+    if approved_count >= event.capacity:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Event has reached maximum capacity.",
+        )
+
+    initial_status = (
+        ParticipationStatus.APPROVED
+        if event.join_mode == EventJoinMode.OPEN
+        else ParticipationStatus.PENDING
+    )
+
+    participant = EventParticipant(
+        event_id=event.id,
+        user_id=current_user.id,
+        status=initial_status,
+    )
+    db.add(participant)
+    await db.commit()
+    await db.refresh(participant)
+
+    if initial_status == ParticipationStatus.PENDING:
+        await dispatch_participation_notification(
+            db,
+            event_id=event.id,
+            recipient_id=event.organizer_id,
+            actor_id=current_user.id,
+            action="request",
+        )
+
+    return participant
+
+
+async def review_participation_request(
+    db: AsyncSession,
+    organizer: User,
+    event_id: int,
+    participant_user_id: int,
+    *,
+    approve: bool,
+) -> EventParticipant:
+    event = await db.get(Event, event_id)
+    if event is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Event not found",
+        )
+
+    if event.organizer_id != organizer.id:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only the event organizer can review participation requests.",
+        )
+
+    result = await db.execute(
+        select(EventParticipant).where(
+            EventParticipant.event_id == event.id,
+            EventParticipant.user_id == participant_user_id,
+        )
+    )
+    participant = result.scalar_one_or_none()
+    if participant is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Participation request not found.",
+        )
+
+    if approve:
+        if participant.status != ParticipationStatus.APPROVED:
+            approved_count = await _count_approved_participants(db, event.id)
+            if approved_count >= event.capacity:
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail="Event has reached maximum capacity.",
+                )
+            participant.status = ParticipationStatus.APPROVED
+            await db.commit()
+            await db.refresh(participant)
+            await dispatch_participation_notification(
+                db,
+                event_id=event.id,
+                recipient_id=participant_user_id,
+                actor_id=organizer.id,
+                action="approved",
+            )
+    else:
+        if participant.status != ParticipationStatus.REJECTED:
+            participant.status = ParticipationStatus.REJECTED
+            await db.commit()
+            await db.refresh(participant)
+            await dispatch_participation_notification(
+                db,
+                event_id=event.id,
+                recipient_id=participant_user_id,
+                actor_id=organizer.id,
+                action="rejected",
+            )
+
+    return participant
+
+
+async def leave_event(
+    db: AsyncSession, current_user: User, event_id: int
+) -> None:
+    event = await db.get(Event, event_id)
+    if event is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Event not found",
+        )
+
+    result = await db.execute(
+        select(EventParticipant).where(
+            EventParticipant.event_id == event.id,
+            EventParticipant.user_id == current_user.id,
+        )
+    )
+    participant = result.scalar_one_or_none()
+    if participant is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="You are not a participant of this event.",
+        )
+
+    await db.delete(participant)
+    await db.commit()
+
+
+async def list_event_participants(
+    db: AsyncSession,
+    current_user: User,
+    event_id: int,
+    status_filter: str | None = None,
+) -> list[EventParticipant]:
+    event = await db.get(Event, event_id)
+    if event is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Event not found",
+        )
+
+    if event.organizer_id != current_user.id and any(
+        await block_state(db, current_user.id, event.organizer_id)
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="Event not found",
+        )
+
+    stmt = select(EventParticipant).where(EventParticipant.event_id == event.id)
+
+    if event.organizer_id == current_user.id:
+        if status_filter is not None:
+            stmt = stmt.where(EventParticipant.status == status_filter)
+    else:
+        stmt = stmt.where(EventParticipant.status == ParticipationStatus.APPROVED)
+        hidden = await hidden_user_ids(db, current_user.id)
+        if hidden:
+            stmt = stmt.where(EventParticipant.user_id.not_in(hidden))
+
+    stmt = stmt.order_by(EventParticipant.id)
+    result = await db.execute(stmt)
+    return list(result.scalars().all())

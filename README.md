@@ -1,4 +1,4 @@
-﻿# SocialCampus
+# SocialCampus
 SocialCampus is a university-focused social networking platform designed to help students discover campus events, connect with other students, communicate and participate in university clubs.
 
 ## Technology Stack
@@ -498,3 +498,125 @@ python -m pytest tests/test_messaging_unit.py tests/test_messaging_integration.p
 ```
 
 The REST tests roll back their data. `tests/test_messaging_ws.py` must commit real rows (the WebSocket test client runs in its own event loop), so it deletes the users and events it creates when it finishes. Run the tests only against the local development database.
+
+
+## Clubs & Notifications
+
+Club accounts, admin approval workflow, the Official Club badge, follow/unfollow, Open vs. Request event participation modes, in-app notifications, and Celery background tasks.
+
+### Database Migration
+
+From the backend directory:
+
+```bash
+alembic upgrade head
+```
+
+This adds `clubs`, `club_follows`, `user_follows`, `notifications`, plus `users.is_admin`, `events.club_id`, and `events.join_mode`.
+
+### Starting the Celery Worker
+
+Celery uses Redis (`REDIS_URL` / `CELERY_BROKER_URL`) as its broker and result backend. Start the worker from the `backend` directory in a separate terminal:
+
+**Windows:**
+
+```powershell
+python -m celery -A app.celery_app.celery_app worker --pool=solo -l info
+```
+
+**macOS / Linux:**
+
+```bash
+python -m celery -A app.celery_app.celery_app worker -l info
+```
+
+Registered background tasks:
+
+| Task Name | Purpose |
+|---|---|
+| `notifications.notify_followers_new_event` | Fans out `new_event` notifications to club and organizer followers |
+| `notifications.notify_club_status` | Notifies club owner when an admin approves or rejects their club |
+| `notifications.notify_participation` | Sends `participation_request`, `participation_approved`, and `participation_rejected` notifications |
+| `notifications.notify_new_follower` | Notifies a club owner or user of a new follower |
+
+All tasks exclude ghost-blocked relationships and `notify_followers_new_event` is idempotent across retries.
+
+### Club Accounts & Admin Approval
+
+Clubs start in `pending` status with `is_official = false` (`badge = null`). Only `approved` clubs appear in public listings, can be followed, and can publish club events.
+
+| Method | Endpoint | Auth | Description |
+|---|---|---|---|
+| POST | `/clubs/register` | Public | Register a dedicated club owner account (`@yeditepe.edu.tr`) and submit a `pending` club application |
+| POST | `/clubs` | Bearer | Submit a `pending` club application using an existing user account |
+| GET | `/clubs` | Optional | List approved clubs (`category`, `official_only` filters) |
+| GET | `/clubs/me` | Bearer | List clubs owned by the current user (including `pending` and `rejected`) |
+| GET | `/clubs/following` | Bearer | List approved clubs followed by the current user |
+| GET | `/clubs/{club_id}` | Optional | Club details, `badge` (`"Official Club"` or `null`), `followers_count`, and `is_following` |
+| PATCH | `/clubs/{club_id}` | Bearer | Update club details (owner or admin) |
+| POST | `/clubs/{club_id}/events` | Bearer | Create an event as an approved club and notify club followers |
+| GET | `/clubs/{club_id}/events` | Optional | List events published by a club |
+
+#### Admin Club Review & Official Club Badge
+
+Requires an admin user (`users.is_admin = true`).
+
+| Method | Endpoint | Description |
+|---|---|---|
+| GET | `/admin/clubs` | List club applications (`?status=pending\|approved\|rejected`) |
+| POST | `/admin/clubs/{club_id}/approve` | Approve a club and grant the `"Official Club"` badge by default (`{"grant_official_badge": true}`) |
+| POST | `/admin/clubs/{club_id}/reject` | Reject a club application and clear its official badge |
+| PATCH | `/admin/clubs/{club_id}/official` | Grant or revoke the `"Official Club"` badge (`{"is_official": true\|false}`) |
+
+To promote a local user to admin during development:
+
+```bash
+docker exec socialcampus-postgres psql -U socialcampus -d socialcampus_db -c "UPDATE users SET is_admin = true WHERE email = 'admin@yeditepe.edu.tr';"
+```
+
+### Follow / Unfollow
+
+| Method | Endpoint | Description |
+|---|---|---|
+| POST | `/clubs/{club_id}/follow` | Follow an approved club (idempotent) |
+| DELETE | `/clubs/{club_id}/follow` | Unfollow a club (idempotent) |
+| GET | `/clubs/{club_id}/followers` | List a club's followers |
+| POST | `/users/{user_id}/follow` | Follow another user (idempotent) |
+| DELETE | `/users/{user_id}/follow` | Unfollow a user (idempotent) |
+| GET | `/users/{user_id}/followers` | List a user's followers |
+| GET | `/users/me/following` | List users followed by the current user |
+
+Blocking a user automatically removes follow relationships in both directions.
+
+### Open vs. Request Event Mode
+
+Events include `join_mode` (`"open"` by default, or `"request"`) and an optional `club_id`:
+
+- **`"open"` mode:** `POST /events/{event_id}/join` immediately sets participation status to `approved` (up to `capacity`), unlocking event group chat right away.
+- **`"request"` mode:** `POST /events/{event_id}/join` creates a `pending` request and notifies the organizer. Event chat remains locked (`403`) until the organizer approves the request.
+
+| Method | Endpoint | Description |
+|---|---|---|
+| POST | `/events/{event_id}/join` | Join an `open` event or submit a request for a `request` event |
+| DELETE | `/events/{event_id}/leave` | Leave an event or cancel a pending request |
+| GET | `/events/{event_id}/participants` | List participants (organizer may filter `?status=pending\|approved\|rejected`) |
+| POST | `/events/{event_id}/participants/{user_id}/approve` | Approve a pending request (organizer only, enforces `capacity`) |
+| POST | `/events/{event_id}/participants/{user_id}/reject` | Reject a participation request (organizer only) |
+
+### In-App Notifications
+
+All endpoints require `Authorization: Bearer <token>`.
+
+| Method | Endpoint | Description |
+|---|---|---|
+| GET | `/notifications` | List notifications newest first (`unread_only`, `limit`, `offset`) |
+| GET | `/notifications/unread-count` | Return `{"unread_count": <int>}` |
+| PATCH | `/notifications/{notification_id}/read` | Mark one notification as read |
+| POST | `/notifications/read-all` | Mark all unread notifications as read |
+| DELETE | `/notifications/{notification_id}` | Delete a notification |
+
+### Running the Clubs & Notifications Tests
+
+```bash
+python -m pytest tests/test_clubs_notifications_unit.py tests/test_clubs_integration.py tests/test_notifications_and_celery.py -v
+```
