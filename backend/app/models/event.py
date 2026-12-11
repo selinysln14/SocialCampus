@@ -1,11 +1,23 @@
 from datetime import datetime
-from sqlalchemy import String, Text, DateTime, ForeignKey, Integer, func
+from sqlalchemy import CheckConstraint, String, Text, DateTime, ForeignKey, Integer, func
 from sqlalchemy.orm import Mapped, mapped_column
 from app.models.base import Base
 from sqlalchemy import JSON, text
 
+
+class EventJoinMode:
+    OPEN = "open"
+    REQUEST = "request"
+
+
 class Event(Base):
     __tablename__ = "events"
+    __table_args__ = (
+        CheckConstraint(
+            "join_mode IN ('open', 'request')",
+            name="ck_events_join_mode",
+        ),
+    )
 
     id: Mapped[int] = mapped_column(primary_key=True)
 
@@ -39,6 +51,19 @@ class Event(Base):
     organizer_id: Mapped[int] = mapped_column(
         ForeignKey("users.id"),
         nullable=False
+    )
+
+    club_id: Mapped[int | None] = mapped_column(
+        ForeignKey("clubs.id", name="fk_events_club_id_clubs", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+    )
+
+    join_mode: Mapped[str] = mapped_column(
+        String(20),
+        default=EventJoinMode.OPEN,
+        server_default=EventJoinMode.OPEN,
+        nullable=False,
     )
 
     created_at: Mapped[datetime] = mapped_column(

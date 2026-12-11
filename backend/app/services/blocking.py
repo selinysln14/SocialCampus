@@ -1,9 +1,11 @@
 from fastapi import HTTPException, status
-from sqlalchemy import or_, select
+from sqlalchemy import delete, or_, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.block import UserBlock
+from app.models.club import Club
+from app.models.follow import ClubFollow, UserFollow
 from app.models.user import User
 
 
@@ -25,6 +27,26 @@ async def block_user(db: AsyncSession, blocker: User, blocked_id: int) -> UserBl
         pg_insert(UserBlock)
         .values(blocker_id=blocker.id, blocked_id=blocked_id)
         .on_conflict_do_nothing(constraint="uq_user_blocks_pair")
+    )
+
+    # Remove any follow relationships in either direction when blocking
+    await db.execute(
+        delete(UserFollow).where(
+            or_(
+                (UserFollow.follower_id == blocker.id) & (UserFollow.following_id == blocked_id),
+                (UserFollow.follower_id == blocked_id) & (UserFollow.following_id == blocker.id),
+            )
+        )
+    )
+    blocker_clubs = select(Club.id).where(Club.owner_id == blocker.id)
+    blocked_clubs = select(Club.id).where(Club.owner_id == blocked_id)
+    await db.execute(
+        delete(ClubFollow).where(
+            or_(
+                (ClubFollow.follower_id == blocked_id) & ClubFollow.club_id.in_(blocker_clubs),
+                (ClubFollow.follower_id == blocker.id) & ClubFollow.club_id.in_(blocked_clubs),
+            )
+        )
     )
     await db.commit()
 

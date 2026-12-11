@@ -1,5 +1,7 @@
 from datetime import datetime
-from pydantic import BaseModel, Field, ConfigDict, AwareDatetime, model_validator
+from typing import Literal
+
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, model_validator
 
 
 class EventBase(BaseModel):
@@ -11,6 +13,7 @@ class EventBase(BaseModel):
     end_time: AwareDatetime
     capacity: int = Field(gt=0)
     tags: list[str] = Field(default_factory=list)
+    join_mode: Literal["open", "request"] = "open"
 
     @model_validator(mode="after")
     def validate_event_time(self):
@@ -20,6 +23,10 @@ class EventBase(BaseModel):
 
 
 class EventCreate(EventBase):
+    club_id: int | None = None
+
+
+class ClubEventCreate(EventBase):
     pass
 
 
@@ -30,6 +37,17 @@ class EventUpdate(EventBase):
 class EventResponse(EventBase):
     id: int
     organizer_id: int
+    club_id: int | None = None
+    created_at: datetime
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class EventParticipantResponse(BaseModel):
+    id: int
+    event_id: int
+    user_id: int
+    status: str
     created_at: datetime
 
     model_config = ConfigDict(from_attributes=True)
