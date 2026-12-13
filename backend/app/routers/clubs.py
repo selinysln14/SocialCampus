@@ -13,7 +13,8 @@ from app.schemas.club import (
     ClubResponse,
     ClubUpdate,
 )
-from app.schemas.event import ClubEventCreate, EventResponse
+from app.schemas.event import ClubEventCreate, EventPrivate, EventPublic
+from app.services.event_privacy import present_events, to_private
 from app.services.clubs import (
     create_club,
     follow_club,
@@ -141,7 +142,7 @@ async def get_club_followers(
     return await list_club_followers(db, club_id, current_user)
 
 
-@router.post("/{club_id}/events", response_model=EventResponse, status_code=201)
+@router.post("/{club_id}/events", response_model=EventPrivate, status_code=201)
 async def create_club_event(
     club_id: int,
     event_data: ClubEventCreate,
@@ -149,16 +150,18 @@ async def create_club_event(
     db: AsyncSession = Depends(get_db),
 ):
     """Publish an event on behalf of an approved club and notify followers."""
-    return await create_event_for_actor(
+    event = await create_event_for_actor(
         db, current_user, event_data, club_id_override=club_id
     )
+    return to_private(event)
 
 
-@router.get("/{club_id}/events", response_model=list[EventResponse])
+@router.get("/{club_id}/events", response_model=list[EventPrivate | EventPublic])
 async def get_club_events(
     club_id: int,
     current_user: User | None = Depends(get_optional_user),
     db: AsyncSession = Depends(get_db),
 ):
-    """List events published by a club."""
-    return await list_club_events(db, club_id, current_user)
+    """List events published by a club (privacy applied)."""
+    events = await list_club_events(db, club_id, current_user)
+    return await present_events(db, current_user, events)

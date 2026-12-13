@@ -1,5 +1,4 @@
-from datetime import datetime
-from app.services.feed import build_feed
+from datetime import date
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
@@ -7,17 +6,27 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.database import get_db
+from app.dependencies import get_current_user, get_optional_user
 from app.models.event import Event
+from app.models.user import User
 from app.schemas.event import (
     EventCreate,
+    EventFeedPrivate,
+    EventFeedPublic,
     EventParticipantResponse,
-    EventResponse,
+    EventPrivate,
+    EventPublic,
     EventUpdate,
-    EventFeedItem,
 )
-from app.models.user import User
-from app.dependencies import get_current_user, get_optional_user
 from app.services.blocking import block_state
+from app.services.event_privacy import (
+    detail_access,
+    present_event,
+    present_events,
+    to_private,
+    to_public,
+)
+from app.services.feed import build_feed
 from app.services.participation import (
     create_event_for_actor,
     join_event,
@@ -26,18 +35,19 @@ from app.services.participation import (
     review_participation_request,
 )
 from app.services.visibility import visible_events_for
+
 router = APIRouter(
     prefix="/events",
     tags=["Events"]
 )
 
 
-@router.get("", response_model=list[EventResponse])
+@router.get("", response_model=list[EventPrivate | EventPublic])
 async def get_events(
     db: AsyncSession = Depends(get_db),
     current_user: User | None = Depends(get_optional_user)
 ):
-    # Anonymous callers see everything (unchanged); authenticated callers
+    # Anonymous callers see everything (public view); authenticated callers
     # don't see events of users they blocked / who blocked them.
     if current_user is None:
         stmt = select(Event)
@@ -45,15 +55,16 @@ async def get_events(
         stmt = visible_events_for(current_user)
 
     result = await db.execute(stmt)
-    return result.scalars().all()
+    return await present_events(db, current_user, list(result.scalars().all()))
 
-@router.get("/feed", response_model=list[EventFeedItem])
+
+@router.get("/feed", response_model=list[EventFeedPrivate | EventFeedPublic])
 async def get_event_feed(
     q: str | None = Query(None, max_length=100),
     category: str | None = Query(None, max_length=100),
     tags: list[str] | None = Query(None),
-    date_from: datetime | None = Query(None),
-    date_to: datetime | None = Query(None),
+    date_from: date | None = Query(None),
+    date_to: date | None = Query(None),
     join_mode: Literal["open", "request"] | None = Query(None),
     include_past: bool = Query(False),
     sort: Literal["relevance", "date"] = Query("relevance"),
@@ -62,7 +73,7 @@ async def get_event_feed(
     db: AsyncSession = Depends(get_db),
     current_user: User | None = Depends(get_optional_user),
 ):
-    """Filtrelenmiş ve ilgi alanlarına göre sıralanmış etkinlik feed'i."""
+    """Filtrelenmiş, ilgi alanına göre sıralanmış ve gizlilik uygulanmış feed."""
     items = await build_feed(
         db,
         current_user,
@@ -77,17 +88,27 @@ async def get_event_feed(
         limit=limit,
         offset=offset,
     )
-    return [
-        EventFeedItem(
-            **EventResponse.model_validate(event).model_dump(),
-            match_score=score,
-            matched_tags=matched,
-        )
-        for event, score, matched in items
-    ]
+
+    allowed = await detail_access(db, current_user, [e for e, _, _ in items])
+
+    feed: list[EventFeedPrivate | EventFeedPublic] = []
+    for event, score, matched in items:
+        if event.id in allowed:
+            feed.append(EventFeedPrivate(
+                **to_private(event).model_dump(),
+                match_score=score,
+                matched_tags=matched,
+            ))
+        else:
+            feed.append(EventFeedPublic(
+                **to_public(event).model_dump(),
+                match_score=score,
+                matched_tags=matched,
+            ))
+    return feed
 
 
-@router.get("/{event_id}", response_model=EventResponse)
+@router.get("/{event_id}", response_model=EventPrivate | EventPublic)
 async def get_event(
     event_id: int,
     db: AsyncSession = Depends(get_db),
@@ -109,17 +130,20 @@ async def get_event(
                 detail="Event not found"
             )
 
-    return event
+    return await present_event(db, current_user, event)
 
-@router.post("", response_model=EventResponse, status_code=201)
+
+@router.post("", response_model=EventPrivate, status_code=201)
 async def create_event(
     event_data: EventCreate,
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db)
 ):
-    return await create_event_for_actor(db, current_user, event_data)
+    event = await create_event_for_actor(db, current_user, event_data)
+    return to_private(event)  # organizatör kendi etkinliğinin tamamını görür
 
-@router.put("/{event_id}", response_model=EventResponse)
+
+@router.put("/{event_id}", response_model=EventPrivate)
 async def update_event(
     event_id: int,
     event_data: EventUpdate,
@@ -146,7 +170,8 @@ async def update_event(
     await db.commit()
     await db.refresh(event)
 
-    return event
+    return to_private(event)
+
 
 @router.delete("/{event_id}", status_code=204)
 async def delete_event(
