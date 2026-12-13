@@ -1,5 +1,5 @@
 from datetime import datetime
-from sqlalchemy import CheckConstraint, String, Text, DateTime, ForeignKey, Integer, func
+from sqlalchemy import CheckConstraint, Float, String, Text, DateTime, ForeignKey, Integer, func
 from sqlalchemy.orm import Mapped, mapped_column
 from app.models.base import Base
 from sqlalchemy import JSON, text
@@ -25,9 +25,16 @@ class Event(Base):
 
     description: Mapped[str] = mapped_column(Text, nullable=False)
 
+    # Kesin adres: sadece organizatör ve onaylanan katılımcılar görür
     location: Mapped[str] = mapped_column(String(255), nullable=False)
 
-  
+    # Herkese açık genel bölge (örn. "Kadıköy")
+    area: Mapped[str | None] = mapped_column(String(100), nullable=True)
+
+    # Kesin koordinatlar: sadece organizatör ve onaylanan katılımcılar görür
+    latitude: Mapped[float | None] = mapped_column(Float, nullable=True)
+    longitude: Mapped[float | None] = mapped_column(Float, nullable=True)
+
     category: Mapped[str] = mapped_column(String(100), nullable=False)
 
     tags: Mapped[list[str]] = mapped_column(
@@ -36,6 +43,7 @@ class Event(Base):
         server_default=text("'[]'"),
         nullable=False
     )
+
     start_time: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),
         nullable=False
@@ -47,6 +55,9 @@ class Event(Base):
     )
 
     capacity: Mapped[int] = mapped_column(Integer, nullable=False)
+
+    age_min: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    age_max: Mapped[int | None] = mapped_column(Integer, nullable=True)
 
     organizer_id: Mapped[int] = mapped_column(
         ForeignKey("users.id"),

@@ -9,6 +9,7 @@ from app.models.user import User
 from app.schemas.event import ClubEventCreate, EventCreate
 from app.services.blocking import block_state, hidden_user_ids
 from app.services.clubs import get_visible_club_or_404
+from app.services.event_privacy import ensure_age_allowed
 from app.services.notifications import (
     dispatch_new_event_notifications,
     dispatch_participation_notification,
@@ -72,9 +73,14 @@ async def list_club_events(
     else:
         stmt = visible_events_for(current_user).where(Event.club_id == club_id)
 
-    stmt = stmt.order_by(Event.start_time, Event.id)
+    # Gizlilik: kesin saate değil, kampüs saatine göre güne göre sırala
+    stmt = stmt.order_by(
+        func.date(func.timezone("Europe/Istanbul", Event.start_time)),
+        Event.id,
+    )
     result = await db.execute(stmt)
     return list(result.scalars().all())
+
 
 async def _get_event_for_update(db: AsyncSession, event_id: int) -> Event | None:
     """Etkinlik satırını transaction bitene kadar kilitler.
@@ -89,6 +95,8 @@ async def _get_event_for_update(db: AsyncSession, event_id: int) -> Event | None
         .execution_options(populate_existing=True)
     )
     return result.scalar_one_or_none()
+
+
 async def _count_approved_participants(db: AsyncSession, event_id: int) -> int:
     result = await db.execute(
         select(func.count(EventParticipant.id)).where(
@@ -122,6 +130,8 @@ async def join_event(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Event organizer is already part of this event.",
         )
+
+    ensure_age_allowed(current_user, event)
 
     existing_res = await db.execute(
         select(EventParticipant).where(

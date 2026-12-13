@@ -1,0 +1,170 @@
+import uuid
+from datetime import date, datetime, timedelta, timezone
+
+import pytest
+
+from app.dependencies import get_current_user, get_optional_user
+from app.main import app
+from app.models.event import Event
+from app.models.participation import EventParticipant, ParticipationStatus
+from app.models.user import User
+
+PRIVATE_FIELDS = {"location", "latitude", "longitude", "start_time", "end_time"}
+
+
+def _years_ago(years: int) -> date:
+    today = date.today()
+    try:
+        return today.replace(year=today.year - years)
+    except ValueError:  # 29 Şubat
+        return today.replace(year=today.year - years, day=28)
+
+
+def _user(name: str, suffix: str, birth_date: date | None = None) -> User:
+    return User(
+        first_name=name, last_name="Test",
+        email=f"{name}_{suffix}@test.com",
+        password_hash="x", birth_date=birth_date,
+    )
+
+
+def _as(user: User) -> None:
+    app.dependency_overrides[get_current_user] = lambda: user
+    app.dependency_overrides[get_optional_user] = lambda: user
+
+
+@pytest.fixture(autouse=True)
+def _clear_auth_overrides():
+    yield
+    app.dependency_overrides.pop(get_current_user, None)
+    app.dependency_overrides.pop(get_optional_user, None)
+
+
+async def _setup(db_session, **event_extra):
+    s = uuid.uuid4().hex[:8]
+    organizer, outsider, member = _user("org", s), _user("out", s), _user("mem", s)
+    db_session.add_all([organizer, outsider, member])
+    await db_session.flush()
+
+    start = datetime.now(timezone.utc) + timedelta(days=3)
+    data = dict(
+        title=f"privacy-{s}", description="Privacy test",
+        location=f"Moda Cad. No:12 {s}", area="Kadıköy",
+        latitude=40.987, longitude=29.025, category="test",
+        start_time=start, end_time=start + timedelta(hours=2),
+        capacity=10, organizer_id=organizer.id,
+    )
+    data.update(event_extra)
+    event = Event(**data)
+    db_session.add(event)
+    await db_session.flush()
+    return s, organizer, outsider, member, event
+
+
+async def _add_participant(db_session, event, user, status):
+    db_session.add(EventParticipant(event_id=event.id, user_id=user.id, status=status))
+    await db_session.flush()
+
+
+@pytest.mark.asyncio
+async def test_outsider_sees_only_public_fields(chat_client, db_session):
+    s, organizer, outsider, member, event = await _setup(db_session)
+    _as(outsider)
+
+    resp = await chat_client.get(f"/events/{event.id}")
+    assert resp.status_code == 200
+    body = resp.json()
+    assert PRIVATE_FIELDS.isdisjoint(body), body
+    assert body["details_visible"] is False
+    assert body["area"] == "Kadıköy"
+    assert "start_date" in body
+
+
+@pytest.mark.asyncio
+async def test_pending_participant_still_sees_public_view(chat_client, db_session):
+    s, organizer, outsider, member, event = await _setup(db_session)
+    await _add_participant(db_session, event, member, ParticipationStatus.PENDING)
+    _as(member)
+
+    body = (await chat_client.get(f"/events/{event.id}")).json()
+    assert PRIVATE_FIELDS.isdisjoint(body)
+    assert body["details_visible"] is False
+
+
+@pytest.mark.asyncio
+async def test_approved_participant_and_organizer_see_exact_details(chat_client, db_session):
+    s, organizer, outsider, member, event = await _setup(db_session)
+    await _add_participant(db_session, event, member, ParticipationStatus.APPROVED)
+
+    for viewer in (member, organizer):
+        _as(viewer)
+        body = (await chat_client.get(f"/events/{event.id}")).json()
+        assert body["details_visible"] is True
+        assert body["location"] == event.location
+        assert body["latitude"] == pytest.approx(40.987)
+        assert "start_time" in body and "end_time" in body
+
+
+@pytest.mark.asyncio
+async def test_list_feed_and_search_do_not_leak(chat_client, db_session):
+    s, organizer, outsider, member, event = await _setup(db_session)
+    _as(outsider)
+
+    checks = [
+        ("/events", None),
+        ("/events/feed", {"q": s, "limit": 100}),
+        ("/feed", {"limit": 100}),
+        ("/search", {"q": s}),
+    ]
+    for path, params in checks:
+        resp = await chat_client.get(path, params=params)
+        assert resp.status_code == 200, (path, resp.text)
+        ours = [e for e in resp.json() if e["id"] == event.id]
+        assert ours, f"{path}: event not listed"
+        assert PRIVATE_FIELDS.isdisjoint(ours[0]), path
+
+
+@pytest.mark.asyncio
+async def test_search_never_matches_exact_location(chat_client, db_session):
+    s, organizer, outsider, member, event = await _setup(db_session)
+    _as(outsider)
+
+    for path in ("/events/feed", "/search"):
+        resp = await chat_client.get(path, params={"q": f"Moda Cad. No:12 {s}"})
+        assert all(e["id"] != event.id for e in resp.json()), path
+
+
+@pytest.mark.asyncio
+async def test_age_range_hides_event_and_blocks_join(chat_client, db_session):
+    s, organizer, outsider, member, event = await _setup(db_session, age_min=20, age_max=25)
+    young = _user("young", s, birth_date=_years_ago(17))
+    db_session.add(young)
+    await db_session.flush()
+    _as(young)
+
+    feed = await chat_client.get("/events/feed", params={"q": s})
+    assert all(e["id"] != event.id for e in feed.json())
+
+    join = await chat_client.post(f"/events/{event.id}/join")
+    assert join.status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_age_restricted_join_requires_birth_date(chat_client, db_session):
+    s, organizer, outsider, member, event = await _setup(db_session, age_min=18)
+    _as(outsider)  # doğum tarihi yok
+
+    join = await chat_client.post(f"/events/{event.id}/join")
+    assert join.status_code == 400
+
+
+@pytest.mark.asyncio
+async def test_eligible_age_can_join(chat_client, db_session):
+    s, organizer, outsider, member, event = await _setup(db_session, age_min=20, age_max=25)
+    adult = _user("adult", s, birth_date=_years_ago(22))
+    db_session.add(adult)
+    await db_session.flush()
+    _as(adult)
+
+    join = await chat_client.post(f"/events/{event.id}/join")
+    assert join.status_code == 201
