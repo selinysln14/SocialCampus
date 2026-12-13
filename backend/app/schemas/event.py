@@ -51,3 +51,7 @@ class EventParticipantResponse(BaseModel):
     created_at: datetime
 
     model_config = ConfigDict(from_attributes=True)
+
+class EventFeedItem(EventResponse):
+    match_score: int = 0
+    matched_tags: list[str] = Field(default_factory=list)
