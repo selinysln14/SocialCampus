@@ -76,7 +76,19 @@ async def list_club_events(
     result = await db.execute(stmt)
     return list(result.scalars().all())
 
+async def _get_event_for_update(db: AsyncSession, event_id: int) -> Event | None:
+    """Etkinlik satırını transaction bitene kadar kilitler.
 
+    Aynı etkinlik için eşzamanlı katılma/onaylama istekleri sırayla çalışır,
+    böylece kontenjan kontrolü ile onay tek bir atomik işlem gibi davranır.
+    """
+    result = await db.execute(
+        select(Event)
+        .where(Event.id == event_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    return result.scalar_one_or_none()
 async def _count_approved_participants(db: AsyncSession, event_id: int) -> int:
     result = await db.execute(
         select(func.count(EventParticipant.id)).where(
@@ -90,7 +102,7 @@ async def _count_approved_participants(db: AsyncSession, event_id: int) -> int:
 async def join_event(
     db: AsyncSession, current_user: User, event_id: int
 ) -> EventParticipant:
-    event = await db.get(Event, event_id)
+    event = await _get_event_for_update(db, event_id)
     if event is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
@@ -176,7 +188,7 @@ async def review_participation_request(
     *,
     approve: bool,
 ) -> EventParticipant:
-    event = await db.get(Event, event_id)
+    event = await _get_event_for_update(db, event_id)
     if event is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
