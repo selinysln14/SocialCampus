@@ -1,3 +1,5 @@
+from datetime import datetime
+from app.services.feed import build_feed
 from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
@@ -11,6 +13,7 @@ from app.schemas.event import (
     EventParticipantResponse,
     EventResponse,
     EventUpdate,
+    EventFeedItem,
 )
 from app.models.user import User
 from app.dependencies import get_current_user, get_optional_user
@@ -43,6 +46,46 @@ async def get_events(
 
     result = await db.execute(stmt)
     return result.scalars().all()
+
+@router.get("/feed", response_model=list[EventFeedItem])
+async def get_event_feed(
+    q: str | None = Query(None, max_length=100),
+    category: str | None = Query(None, max_length=100),
+    tags: list[str] | None = Query(None),
+    date_from: datetime | None = Query(None),
+    date_to: datetime | None = Query(None),
+    join_mode: Literal["open", "request"] | None = Query(None),
+    include_past: bool = Query(False),
+    sort: Literal["relevance", "date"] = Query("relevance"),
+    limit: int = Query(20, ge=1, le=100),
+    offset: int = Query(0, ge=0),
+    db: AsyncSession = Depends(get_db),
+    current_user: User | None = Depends(get_optional_user),
+):
+    """Filtrelenmiş ve ilgi alanlarına göre sıralanmış etkinlik feed'i."""
+    items = await build_feed(
+        db,
+        current_user,
+        q=q,
+        category=category,
+        tags=tags,
+        date_from=date_from,
+        date_to=date_to,
+        join_mode=join_mode,
+        include_past=include_past,
+        sort=sort,
+        limit=limit,
+        offset=offset,
+    )
+    return [
+        EventFeedItem(
+            **EventResponse.model_validate(event).model_dump(),
+            match_score=score,
+            matched_tags=matched,
+        )
+        for event, score, matched in items
+    ]
+
 
 @router.get("/{event_id}", response_model=EventResponse)
 async def get_event(
