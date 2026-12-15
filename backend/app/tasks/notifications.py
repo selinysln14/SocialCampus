@@ -42,10 +42,10 @@ def get_sync_session_factory() -> sessionmaker[Session]:
 RETRY_OPTIONS = {
     "bind": True,
     "autoretry_for": (OperationalError,),
-    "retry_backoff": True,
+    "retry_backoff": 2,        # 2s, 4s, 8s, 16s, 32s
     "retry_backoff_max": 60,
-    "retry_jitter": True,
-    "max_retries": 3,
+    "retry_jitter": False,     # predictable delays
+    "max_retries": 5,
 }
 
 
