@@ -77,6 +77,10 @@ async def event_chat_socket(
                 message = await send_event_message(db, user, event_id, data.content)
             except HTTPException as exc:
                 await websocket.send_json({"type": "error", "detail": exc.detail})
+                if exc.status_code in (403, 404):
+                    # üyelik bitti veya etkinlik silindi -> bağlantıyı kapat
+                    await websocket.close(code=WS_POLICY_VIOLATION)
+                    return
                 continue
 
             await publish_event_message(db, message)
@@ -125,8 +129,12 @@ async def direct_chat_socket(
                 message = await send_direct_message(db, user, user_id, data.content)
             except HTTPException as exc:
                 await websocket.send_json({"type": "error", "detail": exc.detail})
+                # Ortak etkinlik kalmadıysa bağlantıyı kapat.
+                # Block kaynaklı hatalarda kapatmıyoruz (unblock sonrası devam edebilsin).
+                if not await can_direct_message(db, user.id, user_id):
+                    await websocket.close(code=WS_POLICY_VIOLATION)
+                    return
                 continue
-
             await publish_direct_message(message)
     except WebSocketDisconnect:
         pass

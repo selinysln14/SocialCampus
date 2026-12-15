@@ -1,6 +1,6 @@
 from datetime import date
 from typing import Literal
-
+from app.services.realtime import event_room, manager
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -179,7 +179,7 @@ async def delete_event(
 
     await db.delete(event)
     await db.commit()
-
+    await manager.close_room(event_room(event_id))
 
 @router.post(
     "/{event_id}/join",
@@ -203,6 +203,7 @@ async def leave_an_event(
 ):
     """Leave an event or cancel a pending participation request."""
     await leave_event(db, current_user, event_id)
+    await manager.close_user(event_room(event_id), current_user.id)
     return Response(status_code=204)
 
 
@@ -249,6 +250,9 @@ async def reject_event_participant(
     db: AsyncSession = Depends(get_db),
 ):
     """Reject a join request (event organizer only)."""
-    return await review_participation_request(
+    participant = await review_participation_request(
         db, current_user, event_id, user_id, approve=False
     )
+    # Reddedilen kullanıcının açık chat bağlantısını hemen kapat
+    await manager.close_user(event_room(event_id), user_id)
+    return participant
