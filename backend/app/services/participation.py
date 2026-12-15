@@ -326,7 +326,7 @@ async def review_participation_request(
 async def leave_event(
     db: AsyncSession, current_user: User, event_id: int
 ) -> None:
-    event = await db.get(Event, event_id)
+    event = await _get_event_for_update(db, event_id)
     if event is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
