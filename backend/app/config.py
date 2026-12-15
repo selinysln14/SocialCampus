@@ -34,9 +34,6 @@ class Settings(BaseSettings):
     CELERY_RESULT_BACKEND: str | None = None
     CELERY_TASK_ALWAYS_EAGER: bool = False
 
-    SMTP_HOST: str = "127.0.0.1"
-    SMTP_PORT: int = 1025
-    SMTP_FROM: str
 
     model_config = SettingsConfigDict(
         env_file=BASE_DIR / ".env",

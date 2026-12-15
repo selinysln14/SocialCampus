@@ -13,7 +13,6 @@ SocialCampus is a university-focused social networking platform designed to help
 - Alembic
 - Redis
 - Pydantic
-- Mailpit
 - Pytest
 
 ### Frontend (Planned)
@@ -43,7 +42,7 @@ For frontend development:
 
 Windows users may need to enable WSL 2 for Docker Desktop.
 
-PostgreSQL, Redis and Mailpit do not need to be installed separately. Docker Compose manages these services automatically.
+PostgreSQL and Redis do not need to be installed separately. Docker Compose manages these services automatically.
 
 ## Recommended VS Code Extensions
 
@@ -108,8 +107,6 @@ The following services should be running:
 |---|---|
 | PostgreSQL | 5432 |
 | Redis | 6379 |
-| Mailpit SMTP | 1025 |
-| Mailpit Web UI | 8025 |
 
 ### 4. Create a Python Virtual Environment
 
@@ -199,7 +196,6 @@ Available endpoints:
 | http://localhost:8000/docs | Swagger API documentation |
 | http://localhost:8000/redoc | ReDoc API documentation |
 | http://localhost:8000/health | Health endpoint |
-| http://localhost:8025 | Mailpit email inbox |
 
 Press Ctrl+C to stop the backend server.
 
