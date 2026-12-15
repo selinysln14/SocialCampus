@@ -261,9 +261,19 @@ async def review_participation_request(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Participation request not found.",
         )
-
     if approve:
         if participant.status != ParticipationStatus.APPROVED:
+
+            participant_user = await db.get(User, participant_user_id)
+
+            if participant_user is None:
+                raise HTTPException(
+                    status_code=404,
+                    detail="User not found",
+                )
+
+            ensure_age_allowed(participant_user, event)
+
             approved_count = await _count_approved_participants(db, event.id)
             if approved_count >= event.capacity:
                 raise HTTPException(

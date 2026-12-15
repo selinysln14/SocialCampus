@@ -168,3 +168,38 @@ async def test_eligible_age_can_join(chat_client, db_session):
 
     join = await chat_client.post(f"/events/{event.id}/join")
     assert join.status_code == 201
+
+@pytest.mark.asyncio
+async def test_approval_rechecks_age_requirement(
+    chat_client, db_session
+):
+    s, organizer, outsider, member, event = await _setup(
+        db_session,
+        age_min=18,
+        age_max=25,
+        join_mode="request",
+    )
+
+    member.birth_date = _years_ago(20)
+    await db_session.flush()
+
+    _as(member)
+
+    join = await chat_client.post(
+        f"/events/{event.id}/join"
+    )
+
+    assert join.status_code == 201
+    assert join.json()["status"] == "pending"
+
+    # Organizatör yaş sınırını değiştiriyor.
+    event.age_min = 22
+    await db_session.flush()
+
+    _as(organizer)
+
+    response = await chat_client.post(
+        f"/events/{event.id}/participants/{member.id}/approve"
+    )
+
+    assert response.status_code == 403
