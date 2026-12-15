@@ -233,3 +233,54 @@ async def test_cannot_approve_blocked_participant(
     )
 
     assert response.status_code == 403
+
+@pytest.mark.asyncio
+async def test_cannot_join_ended_event(chat_client, db_session):
+    now = datetime.now(timezone.utc)
+
+    s, organizer, outsider, member, event = await _setup(
+        db_session,
+        start_time=now - timedelta(hours=3),
+        end_time=now - timedelta(hours=1),
+    )
+
+    _as(member)
+
+    response = await chat_client.post(
+        f"/events/{event.id}/join"
+    )
+
+    assert response.status_code == 409
+
+@pytest.mark.asyncio
+async def test_cannot_approve_after_event_ended(
+    chat_client, db_session
+):
+    s, organizer, outsider, member, event = await _setup(
+        db_session,
+        join_mode="request",
+    )
+
+    _as(member)
+
+    join = await chat_client.post(
+        f"/events/{event.id}/join"
+    )
+
+    assert join.status_code == 201
+    assert join.json()["status"] == "pending"
+
+    now = datetime.now(timezone.utc)
+
+    event.start_time = now - timedelta(hours=3)
+    event.end_time = now - timedelta(hours=1)
+
+    await db_session.flush()
+
+    _as(organizer)
+
+    response = await chat_client.post(
+        f"/events/{event.id}/participants/{member.id}/approve"
+    )
+
+    assert response.status_code == 409

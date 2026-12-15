@@ -1,6 +1,7 @@
 from fastapi import HTTPException, status
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from datetime import datetime, timezone
 
 from app.models.club import Club, ClubStatus
 from app.models.event import Event, EventJoinMode
@@ -106,6 +107,13 @@ async def _count_approved_participants(db: AsyncSession, event_id: int) -> int:
     )
     return int(result.scalar_one())
 
+def _ensure_event_not_ended(event: Event) -> None:
+    if event.end_time <= datetime.now(timezone.utc):
+        raise HTTPException(
+            status_code=409,
+            detail="This event has already ended.",
+        )
+
 async def update_event_for_actor(
     db: AsyncSession,
     current_user: User,
@@ -169,6 +177,7 @@ async def join_event(
             detail="Event organizer is already part of this event.",
         )
 
+    _ensure_event_not_ended(event)
     ensure_age_allowed(current_user, event)
 
     existing_res = await db.execute(
@@ -263,7 +272,7 @@ async def review_participation_request(
         )
     if approve:
         if participant.status != ParticipationStatus.APPROVED:
-
+            _ensure_event_not_ended(event)
             if any(await block_state(
                 db, organizer.id, participant_user_id
             )):
