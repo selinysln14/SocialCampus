@@ -346,6 +346,11 @@ async def leave_event(
             detail="You are not a participant of this event.",
         )
 
+    if participant.status == ParticipationStatus.REJECTED:
+        raise HTTPException(
+            status_code=403,
+            detail="Rejected participation cannot be withdrawn.",
+        )
     await db.delete(participant)
     await db.commit()
 
