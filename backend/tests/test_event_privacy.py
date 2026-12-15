@@ -8,6 +8,7 @@ from app.main import app
 from app.models.event import Event
 from app.models.participation import EventParticipant, ParticipationStatus
 from app.models.user import User
+from app.services.blocking import block_user
 
 PRIVATE_FIELDS = {"location", "latitude", "longitude", "start_time", "end_time"}
 
@@ -195,6 +196,35 @@ async def test_approval_rechecks_age_requirement(
     # Organizatör yaş sınırını değiştiriyor.
     event.age_min = 22
     await db_session.flush()
+
+    _as(organizer)
+
+    response = await chat_client.post(
+        f"/events/{event.id}/participants/{member.id}/approve"
+    )
+
+    assert response.status_code == 403
+
+@pytest.mark.asyncio
+async def test_cannot_approve_blocked_participant(
+    chat_client, db_session
+):
+    s, organizer, outsider, member, event = await _setup(
+        db_session,
+        join_mode="request",
+    )
+
+    _as(member)
+
+    join = await chat_client.post(
+        f"/events/{event.id}/join"
+    )
+
+    assert join.status_code == 201
+    assert join.json()["status"] == "pending"
+
+    # Organizatör katılım isteği gönderen kullanıcıyı engelliyor.
+    await block_user(db_session, organizer, member.id)
 
     _as(organizer)
 

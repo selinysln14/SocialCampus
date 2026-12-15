@@ -264,6 +264,14 @@ async def review_participation_request(
     if approve:
         if participant.status != ParticipationStatus.APPROVED:
 
+            if any(await block_state(
+                db, organizer.id, participant_user_id
+            )):
+                raise HTTPException(
+                    status_code=403,
+                    detail="Cannot approve a participant when a block exists.",
+                )
+
             participant_user = await db.get(User, participant_user_id)
 
             if participant_user is None:
