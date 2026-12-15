@@ -14,7 +14,7 @@ class NotificationType:
     PARTICIPATION_REQUEST = "participation_request"
     PARTICIPATION_APPROVED = "participation_approved"
     PARTICIPATION_REJECTED = "participation_rejected"
-
+    EVENT_CANCELLED = "event_cancelled"
 
 class Notification(Base):
     """In-app notification delivered to a user."""

@@ -6,10 +6,25 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.message import DirectMessage, EventMessage
 from app.schemas.message import DirectMessageResponse, EventMessageResponse
 from app.services.blocking import hidden_user_ids
+from app.services.messaging import event_member_ids
+
+WS_POLICY_VIOLATION = 1008
+
+
+async def _safe_close(websocket: WebSocket, code: int, reason: str) -> None:
+    try:
+        await websocket.close(code=code, reason=reason)
+    except Exception:
+        pass  # zaten kapanmış olabilir
 
 
 class ConnectionManager:
-    """Keeps track of WebSocket connections grouped by room."""
+    """Keeps track of WebSocket connections grouped by room.
+
+    Note: connections live in this process's memory. With several API worker
+    processes, each one only knows its own sockets; the per-message membership
+    check in publish_event_message still protects every process.
+    """
 
     def __init__(self) -> None:
         self._rooms: dict[str, list[tuple[WebSocket, int]]] = {}
@@ -26,6 +41,35 @@ class ConnectionManager:
 
     def connection_count(self, room: str) -> int:
         return len(self._rooms.get(room, []))
+
+    def users_in(self, room: str) -> set[int]:
+        return {user_id for _, user_id in self._rooms.get(room, [])}
+
+    async def close_user(
+        self,
+        room: str,
+        user_id: int,
+        *,
+        code: int = WS_POLICY_VIOLATION,
+        reason: str = "You are no longer a member of this chat.",
+    ) -> None:
+        """Close every connection of `user_id` in `room`."""
+        for websocket, uid in list(self._rooms.get(room, [])):
+            if uid == user_id:
+                self.disconnect(room, websocket)
+                await _safe_close(websocket, code, reason)
+
+    async def close_room(
+        self,
+        room: str,
+        *,
+        code: int = WS_POLICY_VIOLATION,
+        reason: str = "This chat is no longer available.",
+    ) -> None:
+        """Close every connection in `room` (e.g. the event was deleted)."""
+        for websocket, _ in list(self._rooms.get(room, [])):
+            self.disconnect(room, websocket)
+            await _safe_close(websocket, code, reason)
 
     async def broadcast(
         self,
@@ -78,11 +122,17 @@ async def publish_direct_message(message: DirectMessage) -> None:
 
 
 async def publish_event_message(db: AsyncSession, message: EventMessage) -> None:
+    room = event_room(message.event_id)
+
+    # Üyeliği bitmiş (ayrılmış / reddedilmiş) kullanıcılar artık mesaj almamalı:
+    # bağlantılarını yayından ÖNCE kapat.
+    members = await event_member_ids(db, message.event_id)
+    for user_id in manager.users_in(room) - members:
+        await manager.close_user(room, user_id)
+
     payload = {
         "type": "event_message",
         "message": EventMessageResponse.model_validate(message).model_dump(mode="json"),
     }
     hidden = await hidden_user_ids(db, message.sender_id)
-    await manager.broadcast(
-        event_room(message.event_id), payload, exclude_users=hidden
-    )
+    await manager.broadcast(room, payload, exclude_users=hidden)

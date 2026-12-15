@@ -70,6 +70,22 @@ async def require_event_member(db: AsyncSession, event_id: int, user_id: int) ->
         )
     return event
 
+async def event_member_ids(db: AsyncSession, event_id: int) -> set[int]:
+    """Organizatör + onaylı katılımcılar. Etkinlik silindiyse boş küme döner."""
+    organizer = await db.execute(
+        select(Event.organizer_id).where(Event.id == event_id)
+    )
+    organizer_id = organizer.scalar_one_or_none()
+    if organizer_id is None:
+        return set()
+
+    approved = await db.execute(
+        select(EventParticipant.user_id).where(
+            EventParticipant.event_id == event_id,
+            EventParticipant.status == ParticipationStatus.APPROVED,
+        )
+    )
+    return {organizer_id, *approved.scalars().all()}
 
 def _clamp_limit(limit: int) -> int:
     return max(1, min(limit, MAX_HISTORY_LIMIT))

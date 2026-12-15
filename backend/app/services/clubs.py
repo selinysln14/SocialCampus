@@ -8,7 +8,10 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from starlette.concurrency import run_in_threadpool
 
 from app.models.club import Club, ClubStatus
+from app.models.event import Event
 from app.models.follow import ClubFollow, UserFollow
+from app.models.notification import Notification, NotificationType
+from app.models.participation import EventParticipant, ParticipationStatus
 from app.models.user import User
 from app.schemas.club import (
     ClubAccountRegisterRequest,
@@ -24,6 +27,8 @@ from app.services.notifications import (
     dispatch_club_status_notification,
     dispatch_new_follower_notification,
 )
+from app.services.realtime import event_room, manager
+from app.tasks.notifications import build_event_cancelled_payload
 
 
 async def _get_club_by_name(db: AsyncSession, name: str) -> Club | None:
@@ -273,18 +278,75 @@ async def approve_club(
             detail="Club not found.",
         )
 
+    was_approved = club.status == ClubStatus.APPROVED
+
+    # Idempotent: already approved with the same badge -> nothing changes,
+    # no duplicate notification.
+    if was_approved and club.is_official == grant_official_badge:
+        return club
+
     club.status = ClubStatus.APPROVED
     club.is_official = grant_official_badge
-    club.approved_by_id = admin.id
-    club.approved_at = datetime.now(timezone.utc)
+    if not was_approved:
+        club.approved_by_id = admin.id
+        club.approved_at = datetime.now(timezone.utc)
 
     await db.commit()
     await db.refresh(club)
 
-    await dispatch_club_status_notification(
-        db, club.id, approved=True, actor_id=admin.id
-    )
+    # Only a real status change is notified (badge-only changes are not).
+    if not was_approved:
+        await dispatch_club_status_notification(
+            db, club.id, approved=True, actor_id=admin.id
+        )
     return club
+
+
+async def _cancel_future_club_events(db: AsyncSession, club: Club) -> list[int]:
+    """Notify participants and delete the club's upcoming events.
+
+    Past and already-started events are kept. Runs inside the caller's
+    transaction, so status change, notifications and deletion commit together.
+    """
+    now = datetime.now(timezone.utc)
+    events = (
+        await db.execute(
+            select(Event).where(Event.club_id == club.id, Event.start_time >= now)
+        )
+    ).scalars().all()
+    if not events:
+        return []
+
+    event_ids = [event.id for event in events]
+    titles = {event.id: event.title for event in events}
+
+    participants = (
+        await db.execute(
+            select(EventParticipant.event_id, EventParticipant.user_id).where(
+                EventParticipant.event_id.in_(event_ids),
+                EventParticipant.status.in_(
+                    [ParticipationStatus.APPROVED, ParticipationStatus.PENDING]
+                ),
+            )
+        )
+    ).all()
+
+    for event_id, user_id in participants:
+        title, message = build_event_cancelled_payload(titles[event_id], club.name)
+        db.add(
+            Notification(
+                recipient_id=user_id,
+                actor_id=None,
+                notification_type=NotificationType.EVENT_CANCELLED,
+                title=title,
+                message=message,
+                club_id=club.id,
+                event_id=None,  # the event is being deleted
+            )
+        )
+
+    await db.execute(delete(Event).where(Event.id.in_(event_ids)))
+    return event_ids
 
 
 async def reject_club(db: AsyncSession, admin: User, club_id: int) -> Club:
@@ -295,13 +357,23 @@ async def reject_club(db: AsyncSession, admin: User, club_id: int) -> Club:
             detail="Club not found.",
         )
 
+    # Idempotent: rejecting an already rejected club changes nothing.
+    if club.status == ClubStatus.REJECTED:
+        return club
+
     club.status = ClubStatus.REJECTED
     club.is_official = False
     club.approved_by_id = None
     club.approved_at = None
 
+    cancelled_event_ids = await _cancel_future_club_events(db, club)
+
     await db.commit()
     await db.refresh(club)
+
+    # Close open chats of the cancelled events
+    for event_id in cancelled_event_ids:
+        await manager.close_room(event_room(event_id))
 
     await dispatch_club_status_notification(
         db, club.id, approved=False, actor_id=admin.id
