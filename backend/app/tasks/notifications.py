@@ -1,3 +1,4 @@
+from sqlalchemy import create_engine, or_, select, text
 from datetime import datetime, timedelta, timezone
 
 from sqlalchemy import create_engine, or_, select
@@ -92,6 +93,17 @@ def _latest_type_stmt(
         stmt = stmt.where(column.is_(None) if value is None else column == value)
     return stmt.order_by(Notification.id.desc()).limit(1)
 
+# Concurrent tasks for the same recipient + scope are serialized with a
+# transaction-level advisory lock, so "check, then insert" cannot race.
+# The lock is released automatically on commit or rollback.
+_SCOPE_LOCK_SQL = text("SELECT pg_advisory_xact_lock(hashtext(:key))")
+
+
+def _scope_key(recipient_id: int, scope_types: tuple[str, ...], scope: dict) -> str:
+    parts = [str(recipient_id), ",".join(scope_types)]
+    parts += [f"{name}={value}" for name, value in sorted(scope.items())]
+    return "notif:" + "|".join(parts)
+
 
 def is_duplicate_sync(
     session: Session,
@@ -100,6 +112,9 @@ def is_duplicate_sync(
     scope_types: tuple[str, ...],
     **scope,
 ) -> bool:
+    session.execute(
+        _SCOPE_LOCK_SQL, {"key": _scope_key(recipient_id, scope_types, scope)}
+    )
     since = datetime.now(timezone.utc) - DEDUPE_WINDOW
     latest = session.execute(
         _latest_type_stmt(recipient_id, scope_types, since=since, **scope)
@@ -114,12 +129,14 @@ async def is_duplicate_async(
     scope_types: tuple[str, ...],
     **scope,
 ) -> bool:
+    await db.execute(
+        _SCOPE_LOCK_SQL, {"key": _scope_key(recipient_id, scope_types, scope)}
+    )
     since = datetime.now(timezone.utc) - DEDUPE_WINDOW
     result = await db.execute(
         _latest_type_stmt(recipient_id, scope_types, since=since, **scope)
     )
     return result.scalar_one_or_none() == notification_type
-
 
 # --------------------------------------------------------------------------
 # Payload builders
