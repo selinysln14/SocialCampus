@@ -284,3 +284,49 @@ async def test_cannot_approve_after_event_ended(
     )
 
     assert response.status_code == 409
+
+@pytest.mark.asyncio
+async def test_leaving_event_revokes_private_details(
+    chat_client, db_session
+):
+    s, organizer, outsider, member, event = await _setup(
+        db_session,
+        join_mode="open",
+    )
+
+    _as(member)
+
+    # Join the event
+    join = await chat_client.post(
+        f"/events/{event.id}/join"
+    )
+
+    assert join.status_code == 201
+    assert join.json()["status"] == "approved"
+
+    # Check private details before leaving
+    before = await chat_client.get(
+        f"/events/{event.id}"
+    )
+
+    assert before.status_code == 200
+    assert before.json()["details_visible"] is True
+
+    assert PRIVATE_FIELDS.issubset(before.json().keys())
+
+    # Leave the event
+    leave = await chat_client.delete(
+        f"/events/{event.id}/leave"
+    )
+
+    assert leave.status_code in (200, 204)
+
+    # Check private details after leaving
+    after = await chat_client.get(
+        f"/events/{event.id}"
+    )
+
+    assert after.status_code == 200
+    assert after.json()["details_visible"] is False
+
+    assert PRIVATE_FIELDS.isdisjoint(after.json().keys())
