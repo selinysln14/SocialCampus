@@ -1,7 +1,10 @@
-from sqlalchemy import or_, select
+from datetime import datetime, timedelta, timezone
+
+from sqlalchemy import create_engine, or_, select
 from sqlalchemy.engine import Engine
+from sqlalchemy.exc import OperationalError
+from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import Session, sessionmaker
-from sqlalchemy import create_engine
 
 from app.celery_app import celery_app
 from app.config import settings
@@ -29,6 +32,98 @@ def get_sync_session_factory() -> sessionmaker[Session]:
         )
     return _SyncSessionLocal
 
+
+# --------------------------------------------------------------------------
+# Retry policy: only transient DB problems are retried, with backoff.
+# (Before this, max_retries was set but nothing ever triggered a retry.)
+# --------------------------------------------------------------------------
+
+RETRY_OPTIONS = {
+    "bind": True,
+    "autoretry_for": (OperationalError,),
+    "retry_backoff": True,
+    "retry_backoff_max": 60,
+    "retry_jitter": True,
+    "max_retries": 3,
+}
+
+
+# --------------------------------------------------------------------------
+# Duplicate guard (retries, double clicks, repeated admin actions)
+# A notification is skipped when the most recent notification in the same
+# scope already has the same type and is recent. A real state change
+# (e.g. approved -> rejected -> approved) still produces a new one.
+# --------------------------------------------------------------------------
+
+DEDUPE_WINDOW = timedelta(minutes=5)
+
+CLUB_STATUS_TYPES = (NotificationType.CLUB_APPROVED, NotificationType.CLUB_REJECTED)
+PARTICIPATION_TYPES = (
+    NotificationType.PARTICIPATION_REQUEST,
+    NotificationType.PARTICIPATION_APPROVED,
+    NotificationType.PARTICIPATION_REJECTED,
+)
+FOLLOWER_TYPES = (NotificationType.NEW_FOLLOWER,)
+
+_ANY = object()  # "do not filter on this column"
+
+
+def _latest_type_stmt(
+    recipient_id: int,
+    scope_types: tuple[str, ...],
+    *,
+    since: datetime,
+    actor_id=_ANY,
+    club_id=_ANY,
+    event_id=_ANY,
+):
+    stmt = select(Notification.notification_type).where(
+        Notification.recipient_id == recipient_id,
+        Notification.notification_type.in_(scope_types),
+        Notification.created_at >= since,
+    )
+    for column, value in (
+        (Notification.actor_id, actor_id),
+        (Notification.club_id, club_id),
+        (Notification.event_id, event_id),
+    ):
+        if value is _ANY:
+            continue
+        stmt = stmt.where(column.is_(None) if value is None else column == value)
+    return stmt.order_by(Notification.id.desc()).limit(1)
+
+
+def is_duplicate_sync(
+    session: Session,
+    notification_type: str,
+    recipient_id: int,
+    scope_types: tuple[str, ...],
+    **scope,
+) -> bool:
+    since = datetime.now(timezone.utc) - DEDUPE_WINDOW
+    latest = session.execute(
+        _latest_type_stmt(recipient_id, scope_types, since=since, **scope)
+    ).scalar_one_or_none()
+    return latest == notification_type
+
+
+async def is_duplicate_async(
+    db: AsyncSession,
+    notification_type: str,
+    recipient_id: int,
+    scope_types: tuple[str, ...],
+    **scope,
+) -> bool:
+    since = datetime.now(timezone.utc) - DEDUPE_WINDOW
+    result = await db.execute(
+        _latest_type_stmt(recipient_id, scope_types, since=since, **scope)
+    )
+    return result.scalar_one_or_none() == notification_type
+
+
+# --------------------------------------------------------------------------
+# Payload builders
+# --------------------------------------------------------------------------
 
 def build_new_event_payload(event_title: str, club_name: str | None) -> tuple[str, str]:
     if club_name:
@@ -93,6 +188,17 @@ def build_new_follower_payload(club_name: str | None) -> tuple[str, str]:
     )
 
 
+def build_event_cancelled_payload(event_title: str, club_name: str) -> tuple[str, str]:
+    return (
+        "Event cancelled",
+        f"'{event_title}' was cancelled because {club_name} is no longer an approved club.",
+    )
+
+
+# --------------------------------------------------------------------------
+# Block helpers (sync)
+# --------------------------------------------------------------------------
+
 def _hidden_ids_sync(session: Session, user_id: int) -> set[int]:
     rows = session.execute(
         select(UserBlock.blocker_id, UserBlock.blocked_id).where(
@@ -120,12 +226,11 @@ def _is_blocked_sync(session: Session, user_a: int, user_b: int) -> bool:
     return row is not None
 
 
-@celery_app.task(
-    name="notifications.notify_followers_new_event",
-    bind=True,
-    max_retries=3,
-    default_retry_delay=5,
-)
+# --------------------------------------------------------------------------
+# Tasks
+# --------------------------------------------------------------------------
+
+@celery_app.task(name="notifications.notify_followers_new_event", **RETRY_OPTIONS)
 def notify_followers_new_event_task(self, event_id: int) -> int:
     """Fan out in-app notifications to followers when an event is published."""
     SessionFactory = get_sync_session_factory()
@@ -192,12 +297,7 @@ def notify_followers_new_event_task(self, event_id: int) -> int:
         return len(recipients)
 
 
-@celery_app.task(
-    name="notifications.notify_club_status",
-    bind=True,
-    max_retries=3,
-    default_retry_delay=5,
-)
+@celery_app.task(name="notifications.notify_club_status", **RETRY_OPTIONS)
 def notify_club_status_task(
     self, club_id: int, approved: bool, actor_id: int | None = None
 ) -> int:
@@ -211,6 +311,11 @@ def notify_club_status_task(
         notif_type, title, message = build_club_status_payload(
             club.name, approved=approved, is_official=club.is_official
         )
+        if is_duplicate_sync(
+            session, notif_type, club.owner_id, CLUB_STATUS_TYPES, club_id=club.id
+        ):
+            return 0
+
         session.add(
             Notification(
                 recipient_id=club.owner_id,
@@ -225,12 +330,7 @@ def notify_club_status_task(
         return 1
 
 
-@celery_app.task(
-    name="notifications.notify_participation",
-    bind=True,
-    max_retries=3,
-    default_retry_delay=5,
-)
+@celery_app.task(name="notifications.notify_participation", **RETRY_OPTIONS)
 def notify_participation_task(
     self, event_id: int, recipient_id: int, actor_id: int, action: str
 ) -> int:
@@ -248,6 +348,12 @@ def notify_participation_task(
             return 0
 
         notif_type, title, message = build_participation_payload(event.title, action)
+        if is_duplicate_sync(
+            session, notif_type, recipient_id, PARTICIPATION_TYPES,
+            actor_id=actor_id, event_id=event.id,
+        ):
+            return 0
+
         session.add(
             Notification(
                 recipient_id=recipient_id,
@@ -263,12 +369,7 @@ def notify_participation_task(
         return 1
 
 
-@celery_app.task(
-    name="notifications.notify_new_follower",
-    bind=True,
-    max_retries=3,
-    default_retry_delay=5,
-)
+@celery_app.task(name="notifications.notify_new_follower", **RETRY_OPTIONS)
 def notify_new_follower_task(
     self, recipient_id: int, actor_id: int, club_id: int | None = None
 ) -> int:
@@ -287,6 +388,12 @@ def notify_new_follower_task(
             if club is None:
                 return 0
             club_name = club.name
+
+        if is_duplicate_sync(
+            session, NotificationType.NEW_FOLLOWER, recipient_id, FOLLOWER_TYPES,
+            actor_id=actor_id, club_id=club_id,
+        ):
+            return 0
 
         title, message = build_new_follower_payload(club_name)
         session.add(

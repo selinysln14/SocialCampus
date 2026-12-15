@@ -9,16 +9,19 @@ from app.models.notification import Notification, NotificationType
 from app.models.user import User
 from app.services.blocking import block_state, hidden_user_ids
 from app.tasks.notifications import (
+    CLUB_STATUS_TYPES,
+    FOLLOWER_TYPES,
+    PARTICIPATION_TYPES,
     build_club_status_payload,
     build_new_event_payload,
     build_new_follower_payload,
     build_participation_payload,
+    is_duplicate_async,
     notify_club_status_task,
     notify_followers_new_event_task,
     notify_new_follower_task,
     notify_participation_task,
 )
-
 
 def _uses_savepoint_session(db: AsyncSession) -> bool:
     """True when the session is bound to an outer rolled-back test connection."""
@@ -165,7 +168,6 @@ async def _create_new_event_notifications_async(
     await db.commit()
     return len(recipients)
 
-
 async def _create_club_status_notification_async(
     db: AsyncSession, club_id: int, approved: bool, actor_id: int | None
 ) -> int:
@@ -176,6 +178,13 @@ async def _create_club_status_notification_async(
     notif_type, title, message = build_club_status_payload(
         club.name, approved=approved, is_official=club.is_official
     )
+
+    # YENİ: aynı bildirim az önce gönderildiyse tekrar oluşturma
+    if await is_duplicate_async(
+        db, notif_type, club.owner_id, CLUB_STATUS_TYPES, club_id=club.id
+    ):
+        return 0
+
     db.add(
         Notification(
             recipient_id=club.owner_id,
@@ -188,7 +197,6 @@ async def _create_club_status_notification_async(
     )
     await db.commit()
     return 1
-
 
 async def _create_participation_notification_async(
     db: AsyncSession, event_id: int, recipient_id: int, actor_id: int, action: str
@@ -204,6 +212,14 @@ async def _create_participation_notification_async(
         return 0
 
     notif_type, title, message = build_participation_payload(event.title, action)
+
+    # YENİ: aynı bildirim az önce gönderildiyse tekrar oluşturma
+    if await is_duplicate_async(
+        db, notif_type, recipient_id, PARTICIPATION_TYPES,
+        actor_id=actor_id, event_id=event.id,
+    ):
+        return 0
+
     db.add(
         Notification(
             recipient_id=recipient_id,
@@ -235,6 +251,13 @@ async def _create_new_follower_notification_async(
             return 0
         club_name = club.name
 
+    # YENİ: aynı bildirim az önce gönderildiyse tekrar oluşturma
+    if await is_duplicate_async(
+        db, NotificationType.NEW_FOLLOWER, recipient_id, FOLLOWER_TYPES,
+        actor_id=actor_id, club_id=club_id,
+    ):
+        return 0
+
     title, message = build_new_follower_payload(club_name)
     db.add(
         Notification(
@@ -248,8 +271,6 @@ async def _create_new_follower_notification_async(
     )
     await db.commit()
     return 1
-
-
 # --------------------------------------------------------------------------
 # Background task dispatchers (Celery .delay with savepoint/broker fallback)
 # --------------------------------------------------------------------------
