@@ -13,6 +13,7 @@ class Settings(BaseSettings):
     APP_NAME: str = "SocialCampus"
     APP_ENV: str = "development"
     DEBUG: bool = False
+    CORS_ORIGINS: list[str] = ["http://localhost:5173", "http://127.0.0.1:5173"]
     JWT_SECRET_KEY: str
     JWT_ALGORITHM: str = "HS256"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 60
@@ -33,9 +34,6 @@ class Settings(BaseSettings):
     CELERY_RESULT_BACKEND: str | None = None
     CELERY_TASK_ALWAYS_EAGER: bool = False
 
-    SMTP_HOST: str = "127.0.0.1"
-    SMTP_PORT: int = 1025
-    SMTP_FROM: str
 
     model_config = SettingsConfigDict(
         env_file=BASE_DIR / ".env",

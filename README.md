@@ -13,7 +13,6 @@ SocialCampus is a university-focused social networking platform designed to help
 - Alembic
 - Redis
 - Pydantic
-- Mailpit
 - Pytest
 
 ### Frontend (Planned)
@@ -43,7 +42,7 @@ For frontend development:
 
 Windows users may need to enable WSL 2 for Docker Desktop.
 
-PostgreSQL, Redis and Mailpit do not need to be installed separately. Docker Compose manages these services automatically.
+PostgreSQL and Redis do not need to be installed separately. Docker Compose manages these services automatically.
 
 ## Recommended VS Code Extensions
 
@@ -108,8 +107,6 @@ The following services should be running:
 |---|---|
 | PostgreSQL | 5432 |
 | Redis | 6379 |
-| Mailpit SMTP | 1025 |
-| Mailpit Web UI | 8025 |
 
 ### 4. Create a Python Virtual Environment
 
@@ -199,7 +196,6 @@ Available endpoints:
 | http://localhost:8000/docs | Swagger API documentation |
 | http://localhost:8000/redoc | ReDoc API documentation |
 | http://localhost:8000/health | Health endpoint |
-| http://localhost:8025 | Mailpit email inbox |
 
 Press Ctrl+C to stop the backend server.
 
@@ -619,4 +615,41 @@ All endpoints require `Authorization: Bearer <token>`.
 
 ```bash
 python -m pytest tests/test_clubs_notifications_unit.py tests/test_clubs_integration.py tests/test_notifications_and_celery.py -v
+```
+
+## Frontend Integration
+
+The React frontend communicates with the FastAPI backend through the REST API.
+
+- Backend URL: `http://localhost:8000`
+- Frontend URL: `http://localhost:5173`
+- API documentation: `http://localhost:8000/docs`
+
+### CORS Configuration
+
+The backend allows requests from the following development origins by default:
+
+- `http://localhost:5173`
+- `http://127.0.0.1:5173`
+
+Allowed origins can be configured through the `CORS_ORIGINS` environment variable.
+
+### Authentication
+
+Protected API endpoints require a JWT access token in the request header:
+
+```http
+Authorization: Bearer <access_token>
+```
+
+### Event Feed
+
+Use `GET /events/feed` for event discovery, searching, filtering and interest-based matching.
+
+### Running Backend Tests
+
+From the backend directory:
+
+```bash
+python -m pytest -q
 ```
