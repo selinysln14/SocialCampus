@@ -186,3 +186,54 @@ async def test_delete_event_forbidden(client):
     )
 
     assert response.status_code == 403
+
+
+async def test_update_capacity_below_participant_count(client):
+    owner_headers = await get_auth_headers(client)
+    first_headers = await get_auth_headers(client)
+    second_headers = await get_auth_headers(client)
+
+    data = create_event_data()
+    data["capacity"] = 2
+    data["join_mode"] = "open"
+
+    created = await client.post(
+        "/events",
+        json=data,
+        headers=owner_headers
+    )
+
+    assert created.status_code == 201
+    event_id = created.json()["id"]
+
+    first_join = await client.post(
+        f"/events/{event_id}/join",
+        headers=first_headers
+    )
+    assert first_join.status_code == 201
+    assert first_join.json()["status"] == "approved"
+
+    second_join = await client.post(
+        f"/events/{event_id}/join",
+        headers=second_headers
+    )
+    assert second_join.status_code == 201
+    assert second_join.json()["status"] == "approved"
+
+    data["capacity"] = 1
+
+    response = await client.put(
+        f"/events/{event_id}",
+        json=data,
+        headers=owner_headers
+    )
+
+    assert response.status_code == 409
+
+    event = await client.get(
+        f"/events/{event_id}",
+        headers=owner_headers
+    )
+
+    assert event.status_code == 200
+    assert event.json()["capacity"] == 2

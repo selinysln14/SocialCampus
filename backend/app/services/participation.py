@@ -6,7 +6,7 @@ from app.models.club import Club, ClubStatus
 from app.models.event import Event, EventJoinMode
 from app.models.participation import EventParticipant, ParticipationStatus
 from app.models.user import User
-from app.schemas.event import ClubEventCreate, EventCreate
+from app.schemas.event import ClubEventCreate, EventCreate, EventUpdate
 from app.services.blocking import block_state, hidden_user_ids
 from app.services.clubs import get_visible_club_or_404
 from app.services.event_privacy import ensure_age_allowed
@@ -106,6 +106,44 @@ async def _count_approved_participants(db: AsyncSession, event_id: int) -> int:
     )
     return int(result.scalar_one())
 
+async def update_event_for_actor(
+    db: AsyncSession,
+    current_user: User,
+    event_id: int,
+    event_data: EventUpdate,
+) -> Event:
+
+    event = await _get_event_for_update(db, event_id)
+
+    if event is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Event not found",
+        )
+
+    if event.organizer_id != current_user.id:
+        raise HTTPException(
+            status_code=403,
+            detail="You can only update your own events",
+        )
+
+    approved_count = await _count_approved_participants(
+        db, event.id
+    )
+
+    if event_data.capacity < approved_count:
+        raise HTTPException(
+            status_code=409,
+            detail="Capacity cannot be lower than the number of approved participants.",
+        )
+
+    for key, value in event_data.model_dump().items():
+        setattr(event, key, value)
+
+    await db.commit()
+    await db.refresh(event)
+
+    return event
 
 async def join_event(
     db: AsyncSession, current_user: User, event_id: int

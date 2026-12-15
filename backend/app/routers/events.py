@@ -33,6 +33,7 @@ from app.services.participation import (
     leave_event,
     list_event_participants,
     review_participation_request,
+    update_event_for_actor,
 )
 from app.services.visibility import visible_events_for
 
@@ -150,28 +151,11 @@ async def update_event(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db)
 ):
-    event = await db.get(Event, event_id)
-
-    if event is None:
-        raise HTTPException(
-            status_code=404,
-            detail="Event not found"
-        )
-
-    if event.organizer_id != current_user.id:
-        raise HTTPException(
-            status_code=403,
-            detail="You can only update your own events"
-        )
-
-    for key, value in event_data.model_dump().items():
-        setattr(event, key, value)
-
-    await db.commit()
-    await db.refresh(event)
+    event = await update_event_for_actor(
+        db, current_user, event_id, event_data
+    )
 
     return to_private(event)
-
 
 @router.delete("/{event_id}", status_code=204)
 async def delete_event(
