@@ -5,6 +5,7 @@ import pytest
 
 from app.dependencies import get_current_user, get_optional_user
 from app.main import app
+from app.services import participation as participation_service
 from app.models.event import Event
 from app.models.participation import EventParticipant, ParticipationStatus
 from app.models.user import User
@@ -330,3 +331,199 @@ async def test_leaving_event_revokes_private_details(
     assert after.json()["details_visible"] is False
 
     assert PRIVATE_FIELDS.isdisjoint(after.json().keys())
+
+@pytest.mark.asyncio
+async def test_participation_status_transitions(
+    chat_client, db_session
+):
+    s, organizer, outsider, member, event = await _setup(
+        db_session,
+        join_mode="request",
+    )
+
+    _as(member)
+
+    join = await chat_client.post(
+        f"/events/{event.id}/join"
+    )
+
+    assert join.status_code == 201
+    assert join.json()["status"] == "pending"
+
+    _as(organizer)
+
+    # Pending -> Approved
+    approve = await chat_client.post(
+        f"/events/{event.id}/participants/{member.id}/approve"
+    )
+
+    assert approve.status_code == 200
+    assert approve.json()["status"] == "approved"
+
+    # Approved -> Rejected
+    reject = await chat_client.post(
+        f"/events/{event.id}/participants/{member.id}/reject"
+    )
+
+    assert reject.status_code == 200
+    assert reject.json()["status"] == "rejected"
+
+    # Rejected -> Approved
+    approve_again = await chat_client.post(
+        f"/events/{event.id}/participants/{member.id}/approve"
+    )
+
+    assert approve_again.status_code == 200
+    assert approve_again.json()["status"] == "approved"
+
+@pytest.mark.asyncio
+async def test_rejected_participant_cannot_rejoin(
+    chat_client, db_session
+):
+    s, organizer, outsider, member, event = await _setup(
+        db_session,
+        join_mode="request",
+    )
+
+    _as(member)
+
+    join = await chat_client.post(
+        f"/events/{event.id}/join"
+    )
+
+    assert join.status_code == 201
+
+    _as(organizer)
+
+    reject = await chat_client.post(
+        f"/events/{event.id}/participants/{member.id}/reject"
+    )
+
+    assert reject.status_code == 200
+    assert reject.json()["status"] == "rejected"
+
+    _as(member)
+
+    # Direct rejoin attempt
+    rejoin = await chat_client.post(
+        f"/events/{event.id}/join"
+    )
+
+    assert rejoin.status_code == 403
+
+    # Attempt to remove the rejected participation
+    leave = await chat_client.delete(
+        f"/events/{event.id}/leave"
+    )
+
+    assert leave.status_code == 403
+
+    # Rejoin must still be forbidden
+    rejoin_again = await chat_client.post(
+        f"/events/{event.id}/join"
+    )
+
+    assert rejoin_again.status_code == 403
+
+@pytest.mark.asyncio
+async def test_pending_participant_can_withdraw(
+    chat_client, db_session
+):
+    s, organizer, outsider, member, event = await _setup(
+        db_session,
+        join_mode="request",
+    )
+
+    _as(member)
+
+    join = await chat_client.post(
+        f"/events/{event.id}/join"
+    )
+
+    assert join.status_code == 201
+    assert join.json()["status"] == "pending"
+
+    leave = await chat_client.delete(
+        f"/events/{event.id}/leave"
+    )
+
+    assert leave.status_code in (200, 204)
+
+    _as(organizer)
+
+    approve = await chat_client.post(
+        f"/events/{event.id}/participants/{member.id}/approve"
+    )
+
+    assert approve.status_code == 404
+
+    _as(member)
+
+    rejoin = await chat_client.post(
+        f"/events/{event.id}/join"
+    )
+
+    assert rejoin.status_code == 201
+    assert rejoin.json()["status"] == "pending"
+
+@pytest.mark.asyncio
+async def test_repeated_review_does_not_duplicate_notifications(
+    chat_client, db_session, monkeypatch
+):
+    notifications = []
+
+    async def fake_notification(*args, **kwargs):
+        notifications.append((args, kwargs))
+
+    monkeypatch.setattr(
+        participation_service,
+        "dispatch_participation_notification",
+        fake_notification,
+    )
+
+    s, organizer, outsider, member, event = await _setup(
+        db_session,
+        join_mode="request",
+    )
+
+    _as(member)
+
+    join = await chat_client.post(
+        f"/events/{event.id}/join"
+    )
+
+    assert join.status_code == 201
+
+    notifications.clear()
+
+    _as(organizer)
+
+    url = f"/events/{event.id}/participants/{member.id}"
+
+    # First approval
+    approve = await chat_client.post(f"{url}/approve")
+
+    assert approve.status_code == 200
+    assert approve.json()["status"] == "approved"
+    assert len(notifications) == 1
+
+    # Repeated approval
+    approve_again = await chat_client.post(f"{url}/approve")
+
+    assert approve_again.status_code == 200
+    assert approve_again.json()["status"] == "approved"
+    assert len(notifications) == 1
+
+    # First rejection
+    reject = await chat_client.post(f"{url}/reject")
+
+    assert reject.status_code == 200
+    assert reject.json()["status"] == "rejected"
+    assert len(notifications) == 2
+
+    # Repeated rejection
+    reject_again = await chat_client.post(f"{url}/reject")
+
+    assert reject_again.status_code == 200
+    assert reject_again.json()["status"] == "rejected"
+    assert len(notifications) == 2
