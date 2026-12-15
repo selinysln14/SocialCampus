@@ -5,6 +5,7 @@ import pytest
 
 from app.dependencies import get_current_user, get_optional_user
 from app.main import app
+from app.services import participation as participation_service
 from app.models.event import Event
 from app.models.participation import EventParticipant, ParticipationStatus
 from app.models.user import User
@@ -464,3 +465,65 @@ async def test_pending_participant_can_withdraw(
 
     assert rejoin.status_code == 201
     assert rejoin.json()["status"] == "pending"
+
+@pytest.mark.asyncio
+async def test_repeated_review_does_not_duplicate_notifications(
+    chat_client, db_session, monkeypatch
+):
+    notifications = []
+
+    async def fake_notification(*args, **kwargs):
+        notifications.append((args, kwargs))
+
+    monkeypatch.setattr(
+        participation_service,
+        "dispatch_participation_notification",
+        fake_notification,
+    )
+
+    s, organizer, outsider, member, event = await _setup(
+        db_session,
+        join_mode="request",
+    )
+
+    _as(member)
+
+    join = await chat_client.post(
+        f"/events/{event.id}/join"
+    )
+
+    assert join.status_code == 201
+
+    notifications.clear()
+
+    _as(organizer)
+
+    url = f"/events/{event.id}/participants/{member.id}"
+
+    # First approval
+    approve = await chat_client.post(f"{url}/approve")
+
+    assert approve.status_code == 200
+    assert approve.json()["status"] == "approved"
+    assert len(notifications) == 1
+
+    # Repeated approval
+    approve_again = await chat_client.post(f"{url}/approve")
+
+    assert approve_again.status_code == 200
+    assert approve_again.json()["status"] == "approved"
+    assert len(notifications) == 1
+
+    # First rejection
+    reject = await chat_client.post(f"{url}/reject")
+
+    assert reject.status_code == 200
+    assert reject.json()["status"] == "rejected"
+    assert len(notifications) == 2
+
+    # Repeated rejection
+    reject_again = await chat_client.post(f"{url}/reject")
+
+    assert reject_again.status_code == 200
+    assert reject_again.json()["status"] == "rejected"
+    assert len(notifications) == 2
