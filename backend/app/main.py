@@ -1,4 +1,6 @@
 from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
+from app.config import settings
 from app.routers.auth import router as auth_router
 from app.routers.profile import router as profile_router
 from app.routers.events import router as events_router
@@ -15,6 +17,14 @@ app = FastAPI(
     description="A university student social networking platform.",
     version="0.1.0"
 )
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=settings.CORS_ORIGINS,
+    allow_credentials=False,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
 app.include_router(auth_router)
 app.include_router(profile_router)
 app.include_router(events_router)
