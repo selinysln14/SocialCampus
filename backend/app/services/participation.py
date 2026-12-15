@@ -1,12 +1,13 @@
 from fastapi import HTTPException, status
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from datetime import datetime, timezone
 
 from app.models.club import Club, ClubStatus
 from app.models.event import Event, EventJoinMode
 from app.models.participation import EventParticipant, ParticipationStatus
 from app.models.user import User
-from app.schemas.event import ClubEventCreate, EventCreate
+from app.schemas.event import ClubEventCreate, EventCreate, EventUpdate
 from app.services.blocking import block_state, hidden_user_ids
 from app.services.clubs import get_visible_club_or_404
 from app.services.event_privacy import ensure_age_allowed
@@ -106,6 +107,51 @@ async def _count_approved_participants(db: AsyncSession, event_id: int) -> int:
     )
     return int(result.scalar_one())
 
+def _ensure_event_not_ended(event: Event) -> None:
+    if event.end_time <= datetime.now(timezone.utc):
+        raise HTTPException(
+            status_code=409,
+            detail="This event has already ended.",
+        )
+
+async def update_event_for_actor(
+    db: AsyncSession,
+    current_user: User,
+    event_id: int,
+    event_data: EventUpdate,
+) -> Event:
+
+    event = await _get_event_for_update(db, event_id)
+
+    if event is None:
+        raise HTTPException(
+            status_code=404,
+            detail="Event not found",
+        )
+
+    if event.organizer_id != current_user.id:
+        raise HTTPException(
+            status_code=403,
+            detail="You can only update your own events",
+        )
+
+    approved_count = await _count_approved_participants(
+        db, event.id
+    )
+
+    if event_data.capacity < approved_count:
+        raise HTTPException(
+            status_code=409,
+            detail="Capacity cannot be lower than the number of approved participants.",
+        )
+
+    for key, value in event_data.model_dump().items():
+        setattr(event, key, value)
+
+    await db.commit()
+    await db.refresh(event)
+
+    return event
 
 async def join_event(
     db: AsyncSession, current_user: User, event_id: int
@@ -131,6 +177,7 @@ async def join_event(
             detail="Event organizer is already part of this event.",
         )
 
+    _ensure_event_not_ended(event)
     ensure_age_allowed(current_user, event)
 
     existing_res = await db.execute(
@@ -223,9 +270,27 @@ async def review_participation_request(
             status_code=status.HTTP_404_NOT_FOUND,
             detail="Participation request not found.",
         )
-
     if approve:
         if participant.status != ParticipationStatus.APPROVED:
+            _ensure_event_not_ended(event)
+            if any(await block_state(
+                db, organizer.id, participant_user_id
+            )):
+                raise HTTPException(
+                    status_code=403,
+                    detail="Cannot approve a participant when a block exists.",
+                )
+
+            participant_user = await db.get(User, participant_user_id)
+
+            if participant_user is None:
+                raise HTTPException(
+                    status_code=404,
+                    detail="User not found",
+                )
+
+            ensure_age_allowed(participant_user, event)
+
             approved_count = await _count_approved_participants(db, event.id)
             if approved_count >= event.capacity:
                 raise HTTPException(
