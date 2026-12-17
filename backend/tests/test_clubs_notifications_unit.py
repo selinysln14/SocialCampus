@@ -60,12 +60,12 @@ def test_club_account_register_enforces_university_email():
     valid = ClubAccountRegisterRequest(
         first_name="Club",
         last_name="Lead",
-        email="robotics@YEDITEPE.edu.tr",
+        email="robotics@STD.YEDITEPE.edu.tr",
         password="password123",
         name="Yeditepe Robotics",
         description="Official robotics community",
     )
-    assert valid.email == "robotics@yeditepe.edu.tr"
+    assert valid.email == "robotics@std.yeditepe.edu.tr"
 
     with pytest.raises(ValidationError):
         ClubAccountRegisterRequest(

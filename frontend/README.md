@@ -1,16 +1,26 @@
-# React + Vite
+# SocialCampus — Flutter Web Frontend
 
-This template provides a minimal setup to get React working in Vite with HMR and some Oxlint rules.
+Yeditepe Üniversitesi kampüs sosyal ağı **SocialCampus** için geliştirilmiş tam kapsamlı Flutter Web uygulaması.
 
-Currently, two official plugins are available:
+## Özellikler
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
+- **Kimlik Doğrulama & Kulüp Hesabı Kaydı:** `@std.yeditepe.edu.tr` alan adı doğrulamalı öğrenci kaydı (`/auth/register`), JWT oturum yönetimi (`/auth/login`, `/auth/me`), özel kulüp hesabı başvurusu (`/clubs/register`) ve misafir önizleme modu.
+- **Akıllı Etkinlik Akışı & Gizlilik Kalkanı:** İlgi alanı eşleşme puanı (`match_score`, `matched_tags`), kategori/etiket/tarih/katılım modu filtreleme (`/events/feed`), onaylı üyelere özel tam konum, kesin saat ve koordinat görünümü (`details_visible`), açık (`open`) ve organizatör onaylı (`request`) katılım yönetimi.
+- **Öğrenci Kulüpleri & Official Club Rozeti:** Onaylı kulüpler dizini (`/clubs`), resmi kulüp filtresi (`official_only`), kulüp takibi, kulüp adına etkinlik yayınlama (`/clubs/{id}/events`) ve kulüp başvuru takibi (`/clubs/me`).
+- **Gerçek Zamanlı Mesajlaşma (WebSocket + REST):** Etkinlik grup sohbet odaları (`/ws/events/{id}`) ve ortak etkinlik üyelerine özel 1-1 direkt mesajlaşma (`/ws/direct/{id}`).
+- **Bildirim Merkezi:** Celery + Redis destekli anlık uygulama içi bildirimler (`/notifications`, `/notifications/unread-count`).
+- **Profil, Takip & Ghost-Block:** Kişisel profil, ilgi alanları, açık/gizli profil kontrolü (`/users/me/profile`), takip ağı ve sessiz engelleme (`/blocks`).
+- **Admin Paneli:** Kulüp başvurularını onaylama/reddetme ve `Official Club` rozet yönetimi (`/admin/clubs`).
 
-## React Compiler
+## Çalıştırma
 
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
+### Geliştirme Sunucusu (Port 5173)
+```powershell
+C:\flutter\bin\flutter.bat run -d web-server --web-hostname 127.0.0.1 --web-port 5173 --web-renderer html
+```
 
-## Expanding the Oxlint configuration
-
-If you are developing a production application, we recommend using TypeScript with type-aware lint rules enabled. Check out the [TS template](https://github.com/vitejs/vite/tree/main/packages/create-vite/template-react-ts) for information on how to integrate TypeScript and Oxlint's TypeScript related rules in your project.
+### Üretim Derlemesi ve Sunumu (Port 5173)
+```powershell
+C:\flutter\bin\flutter.bat build web --web-renderer html --release
+python -m http.server 5173 --bind 127.0.0.1 --directory build/web
+```
