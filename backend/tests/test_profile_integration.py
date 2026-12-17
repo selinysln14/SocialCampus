@@ -10,7 +10,7 @@ async def create_test_user(client):
     data = {
         "first_name": "Test",
         "last_name": "User",
-        "email": f"test_{uuid4().hex}@yeditepe.edu.tr",
+        "email": f"test_{uuid4().hex}@std.yeditepe.edu.tr",
         "password": "test12345"
     }
 

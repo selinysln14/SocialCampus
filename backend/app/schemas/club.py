@@ -43,8 +43,8 @@ class ClubAccountRegisterRequest(ClubCreate):
     @field_validator("email")
     @classmethod
     def validate_email_domain(cls, email: str) -> str:
-        if not email.lower().endswith("@yeditepe.edu.tr"):
-            raise ValueError("Only Yeditepe University email addresses are allowed.")
+        if not email.lower().endswith("@std.yeditepe.edu.tr"):
+            raise ValueError("Only Yeditepe University student email addresses (@std.yeditepe.edu.tr) are allowed.")
         return email.lower()
 
 

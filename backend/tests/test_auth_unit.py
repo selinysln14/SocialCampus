@@ -16,11 +16,11 @@ def test_valid_registration_schema():
     user = RegisterRequest(
         first_name="Test",
         last_name="User",
-        email="student@yeditepe.edu.tr",
+        email="student@std.yeditepe.edu.tr",
         password="test12345"
     )
 
-    assert user.email == "student@yeditepe.edu.tr"
+    assert user.email == "student@std.yeditepe.edu.tr"
 
 
 def test_invalid_email():
@@ -38,7 +38,7 @@ def test_short_password():
         RegisterRequest(
             first_name="Test",
             last_name="User",
-            email="student@yeditepe.edu.tr",
+            email="student@std.yeditepe.edu.tr",
             password="123"
         )
 
@@ -81,8 +81,9 @@ def test_expired_token(monkeypatch):
 @pytest.mark.parametrize("email", [
     "student@gmail.com",
     "student@itu.edu.tr",
-    "student@yeditepe.edu.tr.com",
-    "student@fakeyeditepe.edu.tr"
+    "student@yeditepe.edu.tr",
+    "student@std.yeditepe.edu.tr.com",
+    "student@fakestd.yeditepe.edu.tr"
 ])
 def test_invalid_email_domain(email):
     with pytest.raises(
@@ -101,8 +102,8 @@ def test_uppercase_email_domain():
     user = RegisterRequest(
         first_name="Test",
         last_name="User",
-        email="student@YEDITEPE.EDU.TR",
+        email="student@STD.YEDITEPE.EDU.TR",
         password="test12345"
     )
 
-    assert user.email.lower().endswith("@yeditepe.edu.tr")
+    assert user.email.lower().endswith("@std.yeditepe.edu.tr")

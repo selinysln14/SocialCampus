@@ -49,7 +49,7 @@ async def create_approved_club(client, db_session, owner_headers=None):
 # ---- club accounts & applications -----------------------------------------
 
 async def test_register_dedicated_club_account_and_login(chat_client):
-    email = f"club_{uuid4().hex[:10]}@yeditepe.edu.tr"
+    email = f"club_{uuid4().hex[:10]}@std.yeditepe.edu.tr"
     club_name = f"Robotics {uuid4().hex[:6]}"
 
     res = await chat_client.post(
