@@ -1,5 +1,28 @@
 # SocialCampus
-SocialCampus is a university-focused social networking platform designed to help students discover campus events, connect with other students, communicate and participate in university clubs.
+
+SocialCampus is a university-focused social networking platform designed to help Yeditepe University students discover campus events, connect with other students, communicate, and participate in university clubs.
+
+The application provides a privacy-focused environment where students can discover events based on their interests, manage event participation, and communicate with other students through real-time messaging.
+
+## Features
+
+- University student email domain validation
+- JWT-based authentication
+- Customizable user profiles and privacy settings
+- Event creation, editing, and deletion
+- Interest-based event matching
+- Event discovery, search, and filtering
+- Open and request-based event participation
+- Age restrictions and event capacity management
+- Privacy-focused event details
+- Real-time group and direct messaging
+- Ghost-block system
+- User and club follow system
+- University club accounts
+- Admin approval and Official Club badges
+- In-app notifications
+- Guest browsing mode
+- Responsive web interface
 
 ## Technology Stack
 
@@ -12,19 +35,38 @@ SocialCampus is a university-focused social networking platform designed to help
 - PostgreSQL
 - Alembic
 - Redis
+- Celery
 - Pydantic
+- JWT Authentication
+- Argon2 Password Hashing
+- WebSocket
 - Pytest
 
-### Frontend (Planned)
+### Frontend
 
-- Flutter
+- Flutter Web
 - Dart
+- REST API Integration
+- WebSocket Communication
 
 ### Development Tools
 
 - Docker and Docker Compose
 - Git and GitHub
 - Visual Studio Code
+
+## System Architecture
+
+The application follows a client-server architecture.
+
+- Flutter Web provides the user interface and communicates with the backend through REST APIs and WebSocket connections.
+- FastAPI handles authentication, application logic, validation, and API requests.
+- SQLAlchemy manages asynchronous database operations.
+- PostgreSQL stores users, events, participation records, messages, clubs, and notifications.
+- Alembic manages database schema migrations.
+- Redis acts as the message broker and result backend for Celery.
+- Celery processes notification-related background tasks.
+- Docker Compose manages PostgreSQL and Redis services.
 
 ## Prerequisites
 
@@ -33,24 +75,35 @@ Install the following tools before setting up the project:
 - [Python 3.12](https://www.python.org/downloads/)
 - [Git](https://git-scm.com/downloads)
 - [Docker Desktop](https://www.docker.com/products/docker-desktop/)
-- [Visual Studio Code](https://code.visualstudio.com/) (recommended)
-
-For frontend development:
-
 - [Flutter SDK](https://docs.flutter.dev/get-started/install)
 - [Google Chrome](https://www.google.com/chrome/)
+- [Visual Studio Code](https://code.visualstudio.com/) (recommended)
+
+### Frontend SDK Version
+
+The frontend was developed using the following versions:
+
+- Flutter: 3.3.10
+- Dart SDK: 2.18.6
+- DevTools: 2.15.0
+
+Using the same Flutter SDK version is recommended
+to ensure compatibility and reproducible builds.
+
+Newer Flutter versions may require additional
+source code changes due to API differences.
 
 Windows users may need to enable WSL 2 for Docker Desktop.
 
 PostgreSQL and Redis do not need to be installed separately. Docker Compose manages these services automatically.
 
-## Recommended VS Code Extensions
+### Recommended VS Code Extensions
 
-- Python — Microsoft
-- Pylance — Microsoft
-- Container Tools — Microsoft
-- Flutter — Dart Code
-- Dart — Dart Code
+- Python
+- Pylance
+- Container Tools
+- Flutter
+- Dart
 
 ## Getting Started
 
@@ -80,15 +133,29 @@ From the project root, create a local `.env` file.
 Copy-Item .env.example .env
 ```
 
-**macOS:**
+**macOS / Linux:**
 
 ```bash
 cp .env.example .env
 ```
 
-Set your local PostgreSQL password in the `.env` file before starting Docker for the first time.
+Generate a JWT secret key:
 
-Do not commit or share your `.env` file. If you already have a local `.env`, do not overwrite it unnecessarily.
+```bash
+python -c "import secrets; print(secrets.token_hex(32))"
+```
+
+Configure the PostgreSQL password and JWT settings in the root `.env` file.
+
+```dotenv
+JWT_SECRET_KEY=your_generated_secret
+JWT_ALGORITHM=HS256
+ACCESS_TOKEN_EXPIRE_MINUTES=60
+```
+
+Do not commit or share your `.env` file.
+
+If you already have a configured `.env` file, do not overwrite it unnecessarily.
 
 ### 3. Start Infrastructure Services
 
@@ -123,7 +190,7 @@ py -3.12 -m venv .venv
 .\.venv\Scripts\Activate.ps1
 ```
 
-**macOS:**
+**macOS / Linux:**
 
 ```bash
 python3.12 -m venv .venv
@@ -132,7 +199,7 @@ source .venv/bin/activate
 
 The terminal should display `(.venv)` when the virtual environment is active.
 
-### 5. Install Dependencies
+### 5. Install Backend Dependencies
 
 ```bash
 python -m pip install --upgrade pip
@@ -143,12 +210,6 @@ Verify dependency compatibility:
 
 ```bash
 python -m pip check
-```
-
-Expected result:
-
-```text
-No broken requirements found.
 ```
 
 ### 6. Apply Database Migrations
@@ -166,23 +227,9 @@ alembic current
 alembic check
 ```
 
-### 7. Run Automated Tests
+### 7. Start the Backend
 
-Ensure that the Docker services are running.
-
-```bash
-python -m pytest -v
-```
-
-The initial infrastructure includes six automated tests covering configuration, PostgreSQL connectivity and Redis connectivity.
-
-Expected result at this stage:
-
-```text
-6 passed
-```
-
-### 8. Start the Backend
+From the backend directory with the virtual environment activated:
 
 ```bash
 python -m uvicorn app.main:app --reload
@@ -195,11 +242,66 @@ Available endpoints:
 | http://localhost:8000 | Backend API |
 | http://localhost:8000/docs | Swagger API documentation |
 | http://localhost:8000/redoc | ReDoc API documentation |
-| http://localhost:8000/health | Health endpoint |
+| http://localhost:8000/health | API health endpoint |
 
-Press Ctrl+C to stop the backend server.
+### 8. Start the Celery Worker
 
-## Current Project Structure
+Open a separate terminal, navigate to the `backend` directory, and activate the virtual environment.
+
+**Windows (PowerShell):**
+
+```powershell
+python -m celery -A app.celery_app.celery_app worker --pool=solo -l info
+```
+
+**macOS / Linux:**
+
+```bash
+python -m celery -A app.celery_app.celery_app worker -l info
+```
+
+The worker processes background notification tasks using Redis.
+
+Keep the worker running when testing notification-related features.
+
+### 9. Start the Frontend
+
+Open a separate terminal from the project root:
+
+```bash
+cd frontend
+flutter pub get
+```
+
+Start the Flutter Web development server:
+
+```bash
+flutter run -d web-server --web-hostname 127.0.0.1 --web-port 5173 --web-renderer html
+```
+
+Open the following URL in your browser:
+
+```text
+http://127.0.0.1:5173
+```
+
+The frontend communicates with the backend running on port `8000`.
+
+### Frontend Production Build
+
+To create a release build:
+
+```bash
+flutter build web --web-renderer html --release
+```
+
+To serve the generated build locally from the frontend directory:
+
+```bash
+python -m http.server 5173 --bind 127.0.0.1 --directory build/web
+```
+
+## Project Structure
 
 ```text
 SocialCampus/
@@ -209,26 +311,534 @@ SocialCampus/
 │   │   └── env.py
 │   ├── app/
 │   │   ├── models/
-│   │   │   ├── __init__.py
-│   │   │   ├── base.py
-│   │   │   └── user.py
-│   │   ├── __init__.py
+│   │   ├── routers/
+│   │   ├── schemas/
+│   │   ├── services/
+│   │   ├── tasks/
 │   │   ├── config.py
 │   │   ├── database.py
+│   │   ├── dependencies.py
+│   │   ├── security.py
+│   │   ├── celery_app.py
 │   │   └── main.py
 │   ├── tests/
-│   │   ├── test_config.py
-│   │   ├── test_database.py
-│   │   └── test_redis.py
 │   ├── alembic.ini
 │   ├── pytest.ini
 │   ├── requirements.txt
 │   └── requirements-dev.txt
+├── frontend/
+│   ├── lib/
+│   │   ├── models/
+│   │   ├── screens/
+│   │   ├── services/
+│   │   ├── state/
+│   │   ├── theme/
+│   │   ├── widgets/
+│   │   └── main.dart
+│   ├── test/
+│   ├── web/
+│   ├── pubspec.yaml
+│   ├── pubspec.lock
+│   └── README.md
 ├── .env.example
 ├── .gitignore
 ├── docker-compose.yml
 └── README.md
 ```
+
+## Authentication
+
+Authentication uses JWT access tokens and Argon2 password hashing.
+
+Registration is restricted to email addresses with the `@std.yeditepe.edu.tr` domain.
+
+Email domain validation is case-insensitive. Email ownership verification is not implemented.
+
+### Authentication Endpoints
+
+| Method | Endpoint | Description |
+|---|---|---|
+| POST | `/auth/register` | Register a new student |
+| POST | `/auth/login` | Authenticate and receive an access token |
+| GET | `/auth/me` | Retrieve the authenticated user's information |
+
+Protected REST API endpoints require the following HTTP header:
+
+```http
+Authorization: Bearer YOUR_ACCESS_TOKEN
+```
+
+## User Profiles
+
+Users can manage their personal information and control their profile visibility.
+
+### Profile Features
+
+- Personal information management
+- Department and year of study
+- Birth date
+- Biography
+- Interests
+- Profile photo URL
+- Public and private profile settings
+- Partial profile updates
+
+### Privacy Rules
+
+- Profiles are private by default.
+- Public profiles are accessible to authenticated users, subject to blocking rules.
+- Private profiles cannot be viewed by other users.
+- Email addresses and birth dates are excluded from public profile responses.
+- Password hashes are never included in profile responses.
+
+### Profile Endpoints
+
+| Method | Endpoint | Description |
+|---|---|---|
+| GET | `/users/me/profile` | Retrieve the authenticated user's profile |
+| PATCH | `/users/me/profile` | Update the authenticated user's profile |
+| GET | `/users/{user_id}/profile` | Retrieve another user's visible profile |
+
+## Event Management
+
+Students can create, discover, update, and delete their own campus events.
+
+Events support:
+
+- Title and description
+- Category and tags
+- General campus area
+- Exact location and optional coordinates
+- Start and end date/time
+- Maximum participant capacity
+- Minimum and maximum age restrictions
+- Open or request-based participation
+- Optional club association
+
+### Event Endpoints
+
+| Method | Endpoint | Description |
+|---|---|---|
+| GET | `/events` | List visible events |
+| GET | `/events/{event_id}` | Retrieve an event |
+| POST | `/events` | Create an event |
+| PUT | `/events/{event_id}` | Update an event |
+| DELETE | `/events/{event_id}` | Delete an event |
+
+Only the event organizer can update or delete their event.
+
+## Event Privacy
+
+Event information is divided into public and private views.
+
+### Public Event View
+
+Guest users and users who are not approved participants can view:
+
+- Event title
+- Description
+- Category and tags
+- General campus area
+- Event date
+- Age restrictions
+- Participant capacity
+- Participation mode
+
+### Private Event View
+
+Only the event organizer and approved participants can access:
+
+- Exact event location
+- Exact start and end times
+- Geographic coordinates
+
+Private event details are excluded from public API responses.
+
+The backend uses separate public and private response schemas to enforce these restrictions.
+
+Leaving an event or losing approved participant status removes access to private event details.
+
+## Event Discovery and Matching
+
+The event feed recommends relevant events based on the user's profile interests and event tags.
+
+The matching system compares normalized interests and event tags and calculates a matching score.
+
+Matching results include:
+
+- `match_score`
+- `matched_tags`
+
+Events can be filtered by:
+
+- Search query
+- Category
+- Tags
+- Date range
+- Participation mode
+- Past or upcoming events
+
+Events can be sorted by relevance or date.
+
+Age restrictions and ghost-block relationships are applied when discovering events for authenticated users.
+
+### Discovery Endpoints
+
+| Method | Endpoint | Description |
+|---|---|---|
+| GET | `/events/feed` | Filtered event feed with interest-based matching |
+| GET | `/feed` | Upcoming events |
+| GET | `/search` | Search visible events |
+
+The `/events/feed` endpoint supports the following query parameters:
+
+| Parameter | Description |
+|---|---|
+| `q` | Search query |
+| `category` | Event category |
+| `tags` | Event tags |
+| `date_from` | Start date filter |
+| `date_to` | End date filter |
+| `join_mode` | Open or request |
+| `include_past` | Include past events |
+| `sort` | Relevance or date |
+| `limit` | Maximum number of results |
+| `offset` | Pagination offset |
+
+Event discovery does not search exact private locations.
+
+## Event Participation
+
+SocialCampus supports two participation modes.
+
+### Open Events
+
+Users can join directly if they meet the age requirements and the event has available capacity.
+
+Their participation status becomes `approved`.
+
+### Request-Based Events
+
+Users must submit a participation request.
+
+The request initially has a `pending` status. The event organizer can approve or reject it.
+
+Possible participation statuses:
+
+- `pending`
+- `approved`
+- `rejected`
+
+Pending and rejected participants cannot access private event details or event group chats.
+
+### Capacity and Eligibility Management
+
+The backend validates participant capacity, age requirements, event status, and blocking relationships.
+
+Database row locking is used during participation operations to prevent concurrent requests from exceeding event capacity.
+
+### Participation Endpoints
+
+| Method | Endpoint | Description |
+|---|---|---|
+| POST | `/events/{event_id}/join` | Join an event or submit a participation request |
+| DELETE | `/events/{event_id}/leave` | Leave an event or cancel a pending request |
+| GET | `/events/{event_id}/participants` | List visible participants |
+| POST | `/events/{event_id}/participants/{user_id}/approve` | Approve a participation request |
+| POST | `/events/{event_id}/participants/{user_id}/reject` | Reject a participation request |
+
+Only the event organizer can approve or reject participation requests.
+
+Organizers can filter participants by status. Other users receive a list of visible approved participants.
+
+## Messaging
+
+SocialCampus supports group messaging and direct messaging using REST APIs and WebSocket connections.
+
+### Messaging Permissions
+
+| Chat Type | Allowed Users |
+|---|---|
+| Event group chat | Event organizer and approved participants |
+| Direct messaging | Users who share at least one common event as organizers or approved participants |
+
+Unauthorized users cannot access messaging endpoints.
+
+Messages are stored in the database, allowing users to retrieve their chat history.
+
+### Messaging Endpoints
+
+| Method | Endpoint | Description |
+|---|---|---|
+| POST | `/messages/direct/{user_id}` | Send a direct message |
+| GET | `/messages/direct/{user_id}` | Retrieve direct message history |
+| POST | `/messages/events/{event_id}` | Send an event group message |
+| GET | `/messages/events/{event_id}` | Retrieve event group message history |
+
+Message content must not be blank and has a maximum length of 2000 characters.
+
+Message history supports pagination using `limit` and `before_id`.
+
+### WebSocket Endpoints
+
+| Endpoint | Description |
+|---|---|
+| `/ws/events/{event_id}` | Real-time event group chat |
+| `/ws/direct/{user_id}` | Real-time direct messaging |
+
+WebSocket connections require a valid JWT access token passed as a query parameter.
+
+Example:
+
+```text
+ws://localhost:8000/ws/events/1?token=YOUR_ACCESS_TOKEN
+```
+
+Client message:
+
+```json
+{
+  "content": "Hello!"
+}
+```
+
+Messages sent through REST APIs can also be delivered to connected WebSocket clients.
+
+Messaging permissions are enforced by the backend, including when participation or blocking relationships change.
+
+## Ghost-Block System
+
+The ghost-block system allows users to block other users silently.
+
+Blocked users do not receive a blocking notification.
+
+Blocking affects:
+
+- Event visibility
+- Profile visibility
+- Direct messaging
+- Event group messaging
+- Follow relationships
+
+Events and profiles belonging to blocked users are hidden according to the backend visibility rules.
+
+Messages from a blocked user are not delivered to the blocker. Follow relationships between the users are removed.
+
+### Blocking Endpoints
+
+| Method | Endpoint | Description |
+|---|---|---|
+| GET | `/blocks` | List blocked users |
+| POST | `/blocks/{user_id}` | Block a user |
+| DELETE | `/blocks/{user_id}` | Unblock a user |
+
+## University Clubs
+
+SocialCampus allows student representatives to register university clubs.
+
+Club applications initially have a `pending` status and require admin approval.
+
+Possible club statuses:
+
+- `pending`
+- `approved`
+- `rejected`
+
+Approved clubs can appear in the club directory, receive followers, and publish club events.
+
+### Club Endpoints
+
+| Method | Endpoint | Description |
+|---|---|---|
+| POST | `/clubs/register` | Register a club owner account and submit an application |
+| POST | `/clubs` | Submit a club application using an existing account |
+| GET | `/clubs` | List approved clubs |
+| GET | `/clubs/me` | List clubs owned by the current user |
+| GET | `/clubs/following` | List followed clubs |
+| GET | `/clubs/{club_id}` | Retrieve club details |
+| PATCH | `/clubs/{club_id}` | Update club information |
+| POST | `/clubs/{club_id}/events` | Create an event on behalf of an approved club |
+| GET | `/clubs/{club_id}/events` | List club events |
+
+## Admin Panel
+
+Administrators can review club applications and manage Official Club badges.
+
+Admin endpoints require an authenticated user with `is_admin = true`.
+
+### Admin Endpoints
+
+| Method | Endpoint | Description |
+|---|---|---|
+| GET | `/admin/clubs` | List club applications |
+| POST | `/admin/clubs/{club_id}/approve` | Approve a club application |
+| POST | `/admin/clubs/{club_id}/reject` | Reject a club application |
+| PATCH | `/admin/clubs/{club_id}/official` | Grant or revoke the Official Club badge |
+
+### Local Admin Setup
+
+For development purposes, first register a local admin account.
+
+Using the default PostgreSQL configuration, promote the account:
+
+```bash
+docker exec socialcampus-postgres psql -U socialcampus -d socialcampus_db -c "UPDATE users SET is_admin = true WHERE email = 'admin@std.yeditepe.edu.tr';"
+```
+
+Adjust the PostgreSQL username, database name, and email address if your local configuration is different.
+
+## Follow System
+
+Users can follow other students and approved university clubs.
+
+Followers can receive notifications about newly published events.
+
+### Follow Endpoints
+
+| Method | Endpoint | Description |
+|---|---|---|
+| POST | `/users/{user_id}/follow` | Follow a user |
+| DELETE | `/users/{user_id}/follow` | Unfollow a user |
+| GET | `/users/{user_id}/followers` | List a user's followers |
+| GET | `/users/me/following` | List followed users |
+| POST | `/clubs/{club_id}/follow` | Follow a club |
+| DELETE | `/clubs/{club_id}/follow` | Unfollow a club |
+| GET | `/clubs/{club_id}/followers` | List club followers |
+
+## Notifications
+
+SocialCampus provides in-app notifications for:
+
+- New events published by followed users or clubs
+- New participation requests
+- Participation approval or rejection
+- Club application approval or rejection
+- New followers
+
+Celery handles background notification processing through Redis.
+
+Notification rules account for ghost-block relationships.
+
+### Notification Endpoints
+
+| Method | Endpoint | Description |
+|---|---|---|
+| GET | `/notifications` | List notifications |
+| GET | `/notifications/unread-count` | Retrieve the unread notification count |
+| PATCH | `/notifications/{notification_id}/read` | Mark a notification as read |
+| POST | `/notifications/read-all` | Mark all notifications as read |
+| DELETE | `/notifications/{notification_id}` | Delete a notification |
+
+### Celery Background Tasks
+
+| Task | Description |
+|---|---|
+| `notifications.notify_followers_new_event` | Notify followers about new events |
+| `notifications.notify_club_status` | Notify club owners about application status |
+| `notifications.notify_participation` | Notify users about participation updates |
+| `notifications.notify_new_follower` | Notify users or clubs about new followers |
+
+## Frontend Integration
+
+The Flutter Web frontend communicates with the FastAPI backend using REST APIs and WebSocket connections.
+
+### Application Screens
+
+- Authentication
+- Event discovery
+- Event details
+- Event creation and editing
+- University clubs
+- Messaging
+- Notifications
+- User profile
+- Admin panel
+
+### CORS Configuration
+
+The backend allows requests from the following development origins:
+
+- `http://localhost:5173`
+- `http://127.0.0.1:5173`
+
+Allowed origins can be configured through the `CORS_ORIGINS` environment variable.
+
+The local frontend configuration expects port `5173` and a backend running on port `8000`.
+
+## Automated Testing
+
+The backend includes unit, integration, concurrency, privacy, and WebSocket tests.
+
+Tests cover:
+
+- Application infrastructure
+- Database and Redis connectivity
+- Authentication and password security
+- User profiles
+- Event management
+- Event discovery and matching
+- Event privacy
+- Participation and capacity management
+- Concurrent participation requests
+- Direct and group messaging
+- WebSocket communication and membership permissions
+- Ghost-block rules
+- Club management
+- Admin approval
+- Notifications and Celery tasks
+- CORS configuration
+
+### Running Backend Tests
+
+Make sure PostgreSQL and Redis are running and database migrations are up to date.
+
+From the backend directory with the virtual environment activated:
+
+```bash
+alembic upgrade head
+python -m pytest -v
+```
+
+For a shorter test summary:
+
+```bash
+python -m pytest -q
+```
+
+Run tests only against a local development or dedicated test database.
+
+### Running Frontend Checks
+
+From the frontend directory:
+
+```bash
+flutter analyze
+flutter test
+```
+
+### API Documentation
+
+Interactive API documentation is automatically generated by FastAPI.
+
+Swagger UI:
+
+```text
+http://localhost:8000/docs
+```
+
+ReDoc:
+
+```text
+http://localhost:8000/redoc
+```
+
+## Current Limitations
+
+- Student email domain validation does not verify email ownership.
+- Profile photos and club logos are stored as URLs rather than uploaded files.
+- Pending or rejected event participation status may not be restored correctly when the event details screen is reopened.
+- The application is configured for local development and demonstration. A public deployment requires additional configuration.
+- Local demo account shortcuts require the corresponding accounts to exist in the database.
 
 ## Development Workflow
 
@@ -245,7 +855,6 @@ Create a feature branch:
 
 ```bash
 git switch -c feature/your-feature
-git push -u origin feature/your-feature
 ```
 
 During development:
@@ -254,402 +863,19 @@ During development:
 git status
 git add <changed-files>
 git commit -m "Describe your changes"
-git push
+git push -u origin feature/your-feature
 ```
 
-## Authentication Setup
+After completing a feature:
 
-Authentication uses JWT access tokens and Argon2 password hashing.
+1. Push the feature branch to GitHub.
+2. Create a pull request targeting the main branch.
+3. Review the changes and run the required tests.
+4. Merge the pull request after approval.
+5. Preserve feature branches to maintain individual contribution history.
 
-After pulling the latest changes, install the updated dependencies from the backend directory:
+## Project Information
 
-```bash
-python -m pip install -r requirements-dev.txt
-```
+SocialCampus was developed as a group project for the COMP303 course at Yeditepe University.
 
-Generate a local JWT secret key:
-
-```bash
-python -c "import secrets; print(secrets.token_hex(32))"
-```
-
-Add the following variables to the root `.env` file:
-
-```dotenv
-JWT_SECRET_KEY=your_generated_secret
-JWT_ALGORITHM=HS256
-ACCESS_TOKEN_EXPIRE_MINUTES=60
-```
-
-Never commit your `.env` file or share your secret key.
-
-### Authentication Endpoints
-
-| Method | Endpoint | Description |
-|---|---|---|
-| POST | `/auth/register` | Register a new user |
-| POST | `/auth/login` | Authenticate and receive an access token |
-| GET | `/auth/me` | Retrieve the authenticated user's information |
-
-Protected endpoints require the following HTTP header:
-
-```http
-Authorization: Bearer YOUR_ACCESS_TOKEN
-```
-
-### Using Authentication in Other Modules
-
-To access the authenticated user in a protected endpoint:
-
-```python
-from fastapi import Depends
-from app.dependencies import get_current_user
-from app.models.user import User
-```
-
-Use the following dependency in your endpoint:
-
-```python
-current_user: User = Depends(get_current_user)
-```
-
-### Running Tests
-
-Ensure the local Docker containers are running and database migrations are up to date.
-
-From the backend directory:
-
-```bash
-alembic upgrade head
-python -m pytest -v
-```
-
-Authentication integration tests use database transactions and roll back test records after execution. Run these tests only against the local development database.
-
-### University Email Restriction
-
-Registration is restricted to email addresses with the `@yeditepe.edu.tr` domain.
-
-Email ownership verification is not implemented yet.
-Domain validation does not verify that the user owns the provided email address.
-
-## User Profile
-
-Users can manage their personal profiles and control their profile visibility.
-
-### Profile Features
-
-- Personal information management
-- Department and year of study
-- Birth date
-- Biography
-- Interests
-- Profile photo URL
-- Public and private profile visibility
-- Partial profile updates
-
-### Profile Endpoints
-
-| Method | Endpoint | Description |
-|---|---|---|
-| GET | `/users/me/profile` | Retrieve the authenticated user's profile |
-| PATCH | `/users/me/profile` | Update the authenticated user's profile |
-| GET | `/users/{user_id}/profile` | Retrieve another user's visible profile |
-
-All profile endpoints require JWT authentication.
-
-### Privacy Rules
-
-- Profiles are private by default.
-- Public profiles are accessible to authenticated users.
-- Private profiles cannot be viewed by other users.
-- Email addresses and birth dates are excluded from public profile responses.
-- Password hashes are never exposed.
-
-### Database Migration
-
-After pulling the latest changes, run the following command from the backend directory:
-
-```bash
-alembic upgrade head
-```
-
-### Current Limitations
-
-Profile photos are stored as URLs. Direct image uploads are not implemented yet.
-
-
-## Messaging & Safety
-
-Direct messaging, event group chat, WebSocket delivery and the ghost-block system.
-
-### Database Migration
-
-After pulling the latest changes, run from the backend directory:
-
-```bash
-alembic upgrade head
-```
-
-This adds `direct_messages`, `event_messages`, `user_blocks` and `event_participants`.
-
-> **Note:** `event_participants` (status: `pending`, `approved`, `rejected`) is the minimal table the chat
-> permission rules read. Only `approved` rows grant chat access. The endpoints that create/approve
-> participation requests are not part of this module; if the participation feature already has its own
-> table, point `app/services/messaging.py` (`is_event_member`, `_member_event_ids`) at it.
-
-### Who can chat
-
-| Chat | Allowed users |
-|---|---|
-| Event group chat | The event organizer and participants whose participation is `approved` |
-| Direct message | Two users who are both members (organizer or `approved`) of at least one common event |
-
-Pending/rejected participants and strangers receive `403`.
-
-### Messaging Endpoints
-
-All endpoints require `Authorization: Bearer <token>`.
-
-| Method | Endpoint | Description |
-|---|---|---|
-| POST | `/messages/direct/{user_id}` | Send a direct message. Body: `{"content": "..."}` |
-| GET | `/messages/direct/{user_id}` | Direct message history with a user |
-| POST | `/messages/events/{event_id}` | Send a message to the event group chat |
-| GET | `/messages/events/{event_id}` | Event chat history |
-
-- `content` is trimmed, must not be blank and has a maximum of 2000 characters.
-- History is returned oldest first. Query parameters: `limit` (1-100, default 50) and `before_id` (return messages older than this id, used for paging back).
-- Messages sent over REST are also pushed to connected WebSocket clients.
-
-### WebSocket Endpoints
-
-Browsers cannot send an `Authorization` header on WebSockets, so the access token is passed as a query parameter.
-
-| Endpoint | Description |
-|---|---|
-| `ws://localhost:8000/ws/events/{event_id}?token=<access_token>` | Live event group chat |
-| `ws://localhost:8000/ws/direct/{user_id}?token=<access_token>` | Live one-to-one chat |
-
-The connection is closed with code `1008` when the token is missing/invalid, the user may not chat in that room, or the target does not exist.
-
-Client to server:
-
-```json
-{"content": "hello"}
-```
-
-Server to client:
-
-```json
-{"type": "event_message", "message": {"id": 1, "event_id": 3, "sender_id": 7, "content": "hello", "created_at": "..."}}
-{"type": "direct_message", "message": {"id": 1, "sender_id": 7, "recipient_id": 9, "content": "hello", "created_at": "..."}}
-{"type": "error", "detail": "Invalid message payload."}
-```
-
-An `error` frame does not close the connection. Tokens in URLs can appear in server logs, so use `wss://` and short-lived tokens in production.
-
-### Ghost-Block
-
-Blocking is silent: the blocked user is never notified and nothing in the API reveals the block.
-
-| Method | Endpoint | Description |
-|---|---|---|
-| GET | `/blocks` | List users you blocked |
-| POST | `/blocks/{user_id}` | Block a user (idempotent) |
-| DELETE | `/blocks/{user_id}` | Unblock a user (idempotent) |
-
-Effects, in both directions between blocker and blocked user:
-
-- **Events:** each hides the other's events from `GET /events` (when authenticated), `GET /events/{id}` (returns `404`), `/feed` and `/search`. Anonymous `GET /events` is unchanged.
-- **Profiles:** `GET /users/{id}/profile` returns `404`.
-- **Direct messages:** a blocked user can still send; they get a normal `201` and see the message in their own history, but the blocker never receives it (also not after unblocking). The blocker cannot send to, or read the conversation with, a user they blocked (`403`).
-- **Event chat:** messages from the other party are hidden from history and are not pushed over WebSocket.
-
-### Feed and Search
-
-| Method | Endpoint | Description |
-|---|---|---|
-| GET | `/feed` | Upcoming events, soonest first. Parameters: `limit`, `offset` |
-| GET | `/search` | Search by title, description or tag. Parameters: `q` (required), `category`, `limit`, `offset` |
-
-Both require authentication and apply `visible_events_for`.
-
-### `visible_events_for(user)`
-
-```python
-from app.services.visibility import visible_events_for
-
-stmt = visible_events_for(current_user)          # SQLAlchemy Select of Event
-stmt = stmt.where(Event.category == "Sports")    # refine, order, paginate
-result = await db.execute(stmt)
-```
-
-Returns a `Select` (not a list), so any feed or search code can keep composing filters on top of it.
-
-### Running the Messaging Tests
-
-```bash
-python -m pytest tests/test_messaging_unit.py tests/test_messaging_integration.py tests/test_blocking_integration.py tests/test_messaging_ws.py -v
-```
-
-The REST tests roll back their data. `tests/test_messaging_ws.py` must commit real rows (the WebSocket test client runs in its own event loop), so it deletes the users and events it creates when it finishes. Run the tests only against the local development database.
-
-
-## Clubs & Notifications
-
-Club accounts, admin approval workflow, the Official Club badge, follow/unfollow, Open vs. Request event participation modes, in-app notifications, and Celery background tasks.
-
-### Database Migration
-
-From the backend directory:
-
-```bash
-alembic upgrade head
-```
-
-This adds `clubs`, `club_follows`, `user_follows`, `notifications`, plus `users.is_admin`, `events.club_id`, and `events.join_mode`.
-
-### Starting the Celery Worker
-
-Celery uses Redis (`REDIS_URL` / `CELERY_BROKER_URL`) as its broker and result backend. Start the worker from the `backend` directory in a separate terminal:
-
-**Windows:**
-
-```powershell
-python -m celery -A app.celery_app.celery_app worker --pool=solo -l info
-```
-
-**macOS / Linux:**
-
-```bash
-python -m celery -A app.celery_app.celery_app worker -l info
-```
-
-Registered background tasks:
-
-| Task Name | Purpose |
-|---|---|
-| `notifications.notify_followers_new_event` | Fans out `new_event` notifications to club and organizer followers |
-| `notifications.notify_club_status` | Notifies club owner when an admin approves or rejects their club |
-| `notifications.notify_participation` | Sends `participation_request`, `participation_approved`, and `participation_rejected` notifications |
-| `notifications.notify_new_follower` | Notifies a club owner or user of a new follower |
-
-All tasks exclude ghost-blocked relationships and `notify_followers_new_event` is idempotent across retries.
-
-### Club Accounts & Admin Approval
-
-Clubs start in `pending` status with `is_official = false` (`badge = null`). Only `approved` clubs appear in public listings, can be followed, and can publish club events.
-
-| Method | Endpoint | Auth | Description |
-|---|---|---|---|
-| POST | `/clubs/register` | Public | Register a dedicated club owner account (`@yeditepe.edu.tr`) and submit a `pending` club application |
-| POST | `/clubs` | Bearer | Submit a `pending` club application using an existing user account |
-| GET | `/clubs` | Optional | List approved clubs (`category`, `official_only` filters) |
-| GET | `/clubs/me` | Bearer | List clubs owned by the current user (including `pending` and `rejected`) |
-| GET | `/clubs/following` | Bearer | List approved clubs followed by the current user |
-| GET | `/clubs/{club_id}` | Optional | Club details, `badge` (`"Official Club"` or `null`), `followers_count`, and `is_following` |
-| PATCH | `/clubs/{club_id}` | Bearer | Update club details (owner or admin) |
-| POST | `/clubs/{club_id}/events` | Bearer | Create an event as an approved club and notify club followers |
-| GET | `/clubs/{club_id}/events` | Optional | List events published by a club |
-
-#### Admin Club Review & Official Club Badge
-
-Requires an admin user (`users.is_admin = true`).
-
-| Method | Endpoint | Description |
-|---|---|---|
-| GET | `/admin/clubs` | List club applications (`?status=pending\|approved\|rejected`) |
-| POST | `/admin/clubs/{club_id}/approve` | Approve a club and grant the `"Official Club"` badge by default (`{"grant_official_badge": true}`) |
-| POST | `/admin/clubs/{club_id}/reject` | Reject a club application and clear its official badge |
-| PATCH | `/admin/clubs/{club_id}/official` | Grant or revoke the `"Official Club"` badge (`{"is_official": true\|false}`) |
-
-To promote a local user to admin during development:
-
-```bash
-docker exec socialcampus-postgres psql -U socialcampus -d socialcampus_db -c "UPDATE users SET is_admin = true WHERE email = 'admin@yeditepe.edu.tr';"
-```
-
-### Follow / Unfollow
-
-| Method | Endpoint | Description |
-|---|---|---|
-| POST | `/clubs/{club_id}/follow` | Follow an approved club (idempotent) |
-| DELETE | `/clubs/{club_id}/follow` | Unfollow a club (idempotent) |
-| GET | `/clubs/{club_id}/followers` | List a club's followers |
-| POST | `/users/{user_id}/follow` | Follow another user (idempotent) |
-| DELETE | `/users/{user_id}/follow` | Unfollow a user (idempotent) |
-| GET | `/users/{user_id}/followers` | List a user's followers |
-| GET | `/users/me/following` | List users followed by the current user |
-
-Blocking a user automatically removes follow relationships in both directions.
-
-### Open vs. Request Event Mode
-
-Events include `join_mode` (`"open"` by default, or `"request"`) and an optional `club_id`:
-
-- **`"open"` mode:** `POST /events/{event_id}/join` immediately sets participation status to `approved` (up to `capacity`), unlocking event group chat right away.
-- **`"request"` mode:** `POST /events/{event_id}/join` creates a `pending` request and notifies the organizer. Event chat remains locked (`403`) until the organizer approves the request.
-
-| Method | Endpoint | Description |
-|---|---|---|
-| POST | `/events/{event_id}/join` | Join an `open` event or submit a request for a `request` event |
-| DELETE | `/events/{event_id}/leave` | Leave an event or cancel a pending request |
-| GET | `/events/{event_id}/participants` | List participants (organizer may filter `?status=pending\|approved\|rejected`) |
-| POST | `/events/{event_id}/participants/{user_id}/approve` | Approve a pending request (organizer only, enforces `capacity`) |
-| POST | `/events/{event_id}/participants/{user_id}/reject` | Reject a participation request (organizer only) |
-
-### In-App Notifications
-
-All endpoints require `Authorization: Bearer <token>`.
-
-| Method | Endpoint | Description |
-|---|---|---|
-| GET | `/notifications` | List notifications newest first (`unread_only`, `limit`, `offset`) |
-| GET | `/notifications/unread-count` | Return `{"unread_count": <int>}` |
-| PATCH | `/notifications/{notification_id}/read` | Mark one notification as read |
-| POST | `/notifications/read-all` | Mark all unread notifications as read |
-| DELETE | `/notifications/{notification_id}` | Delete a notification |
-
-### Running the Clubs & Notifications Tests
-
-```bash
-python -m pytest tests/test_clubs_notifications_unit.py tests/test_clubs_integration.py tests/test_notifications_and_celery.py -v
-```
-
-## Frontend Integration
-
-The React frontend communicates with the FastAPI backend through the REST API.
-
-- Backend URL: `http://localhost:8000`
-- Frontend URL: `http://localhost:5173`
-- API documentation: `http://localhost:8000/docs`
-
-### CORS Configuration
-
-The backend allows requests from the following development origins by default:
-
-- `http://localhost:5173`
-- `http://127.0.0.1:5173`
-
-Allowed origins can be configured through the `CORS_ORIGINS` environment variable.
-
-### Authentication
-
-Protected API endpoints require a JWT access token in the request header:
-
-```http
-Authorization: Bearer <access_token>
-```
-
-### Event Feed
-
-Use `GET /events/feed` for event discovery, searching, filtering and interest-based matching.
-
-### Running Backend Tests
-
-From the backend directory:
-
-```bash
-python -m pytest -q
-```
+The project demonstrates backend and frontend development, database management, REST API design, authentication, real-time communication, privacy controls, asynchronous background processing, and collaborative software development.
