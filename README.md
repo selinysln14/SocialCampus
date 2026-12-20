@@ -79,7 +79,19 @@ Install the following tools before setting up the project:
 - [Google Chrome](https://www.google.com/chrome/)
 - [Visual Studio Code](https://code.visualstudio.com/) (recommended)
 
-The frontend currently requires a Flutter SDK compatible with Dart >=2.18.6 and <3.0.0.
+### Frontend SDK Version
+
+The frontend was developed using the following versions:
+
+- Flutter: 3.3.10
+- Dart SDK: 2.18.6
+- DevTools: 2.15.0
+
+Using the same Flutter SDK version is recommended
+to ensure compatibility and reproducible builds.
+
+Newer Flutter versions may require additional
+source code changes due to API differences.
 
 Windows users may need to enable WSL 2 for Docker Desktop.
 
